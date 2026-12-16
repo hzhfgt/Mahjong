@@ -16,7 +16,10 @@ enum Tiles {
 
 enum HandEvaluator {
     // Only the hand solver of @kobalab/majiang-core 1.4.1 runs here, entirely offline.
-    private static let evaluate: JSValue = {
+    private static var evaluate: JSValue {
+        let storage = Thread.current.threadDictionary
+        let key = "Mahjong.HandEvaluator"
+        if let cached = storage[key] as? JSValue { return cached }
         #if SWIFT_PACKAGE
             let bundle = Bundle.module
         #else
@@ -26,7 +29,7 @@ enum HandEvaluator {
         let context = JSContext()!
         context.evaluateScript("var module = {};")
         context.evaluateScript(try! String(contentsOf: url, encoding: .utf8))
-        return context.evaluateScript(
+        let function = context.evaluateScript(
             """
             (function(tiles, open, wilds) {
                 const hand = { _bingpai: {}, _fulou: Array(open), wilds };
@@ -35,7 +38,9 @@ enum HandEvaluator {
                 return module.exports.xiangting(hand);
             })
             """)!
-    }()
+        storage[key] = function
+        return function
+    }
 
     // -1: won, 0: ready, positive: distance from a ready hand.
     static func distance(_ hand: [Tile], open: Int, wildcard: Tile? = nil) -> Int {
@@ -49,6 +54,14 @@ enum HandEvaluator {
         if wilds == 0 && hand.count - Set(hand).count < 2 { return value }
         let pairs = counts(natural).reduce(0) { $0 + $1 / 2 }
         return min(value, 6 - min(hand.count / 2, pairs + wilds))
+    }
+
+    // Reuse the solver's recursive suit decomposition across speculative draws.
+    static func suitGroups(_ ranks: [Int]) -> [[Int]] {
+        let groups = evaluate.context.objectForKeyedSubscript("mianzi")!.call(withArguments: [ranks])!
+        let first = groups.forProperty("a")!.toArray() as! [Int]
+        let second = groups.forProperty("b")!.toArray() as! [Int]
+        return first == second ? [first] : [first, second]
     }
 
     static func counts(_ hand: [Tile]) -> [Int] {

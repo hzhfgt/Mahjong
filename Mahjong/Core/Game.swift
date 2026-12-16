@@ -24,6 +24,7 @@ struct Meld: Codable, Equatable {
 struct Discard: Codable {
     let tile: Tile
     var taken = false
+    var fromDraw: Bool?
 }
 
 struct TileWait: Equatable {
@@ -189,6 +190,11 @@ struct Game: Codable {
     var wall: [Tile]
     var wildcard: Tile?
     var mode: Mode { wildcard == nil ? .standard : .pingdingLaizi }
+    // Saves from before the difficulty selector used the beginner policy.
+    private var savedDifficulty: Difficulty?
+    var difficulty: Difficulty { savedDifficulty ?? .beginner }
+    var pendingDifficulty: Difficulty?
+    var nextDifficulty: Difficulty { pendingDifficulty ?? difficulty }
     var round: Int
     var dealer: Int
     var turn: Int
@@ -200,20 +206,23 @@ struct Game: Codable {
 
     init(
         dealer: Int = 0, round: Int = 1, scores: [Int] = [136500, 126300, 58300, 78900],
-        mode: Mode = .standard
+        mode: Mode = .standard, difficulty: Difficulty = .intermediate,
+        using random: some RandomNumberGenerator = SystemRandomNumberGenerator()
     ) {
+        savedDifficulty = difficulty
         players = scores.map { Player(score: $0) }
         self.round = round
         self.dealer = dealer
         turn = dealer
-        wall = Tiles.wall.shuffled()
+        var random = random
+        wall = Tiles.wall.shuffled(using: &random)
         for _ in 0..<13 {
             for seat in 0..<4 { deal(to: seat) }
         }
         for seat in players.indices { players[seat].hand.sort() }
         if mode == .pingdingLaizi {
             // Reveal one physical, non-flower tile after dealing, before the dealer's first draw.
-            let index = wall.indices.filter { wall[$0] < 34 }.randomElement()!
+            let index = wall.indices.filter { wall[$0] < 34 }.randomElement(using: &random)!
             wildcard = wall.remove(at: index)
         }
         _ = draw(for: dealer)
@@ -241,32 +250,44 @@ struct Game: Codable {
             HandEvaluator.distance(player.hand, open: player.melds.count, wildcard: wildcard) == 0
         else { return [] }
 
-        // A proposed discard moves from our hand to the river, so it stays visible.
-        // A claimed discard is already counted in its meld. Never inspect hidden hands or the wall.
-        var visible = HandEvaluator.counts(players[0].hand)
-        for seat in players {
-            for meld in seat.melds {
-                for tile in meld.tiles { visible[tile] += 1 }
-            }
-            for discard in seat.river where !discard.taken { visible[discard.tile] += 1 }
-        }
+        let unseen = unseenCounts(for: 0)
         let own = HandEvaluator.counts(player.hand + player.melds.flatMap(\.tiles))
-        return visible.indices.compactMap { tile in
+        return unseen.indices.compactMap { tile in
             let copies = tile == wildcard ? 3 : 4
             guard own[tile] < copies, player.canWin(adding: tile, wildcard: wildcard) else { return nil }
-            return TileWait(tile: tile, remaining: max(0, copies - visible[tile]))
+            return TileWait(tile: tile, remaining: unseen[tile])
         }
     }
 
-    func redeal(mode: Mode) -> Game {
-        Game(round: round, scores: players.map(\.score), mode: mode)
+    // Moving a tile from hand to river, or from river to meld, never reveals a second copy.
+    func unseenCounts(for seat: Int) -> [Int] {
+        var counts = Array(repeating: 4, count: 34)
+        if let wildcard { counts[wildcard] -= 1 }
+        for tile in players[seat].hand { counts[tile] -= 1 }
+        for (index, player) in players.enumerated() {
+            for meld in player.melds {
+                if index != seat && meld.kind == .hiddenKong && wildcard != nil {
+                    // The two face-down tiles might be substitutions.
+                    counts[meld.tiles[1]] -= 1
+                    counts[meld.tiles[3]] -= 1
+                } else {
+                    for tile in meld.tiles { counts[tile] -= 1 }
+                }
+            }
+            for discard in player.river where !discard.taken { counts[discard.tile] -= 1 }
+        }
+        return counts.map { max(0, $0) }
+    }
+
+    func redeal(mode: Mode, difficulty: Difficulty? = nil) -> Game {
+        Game(round: round, scores: players.map(\.score), mode: mode, difficulty: difficulty ?? nextDifficulty)
     }
 
     func nextHand() -> Game {
         let stays = result?.winner == nil || result?.winner == dealer
         let next = stays ? dealer : (dealer + 1) % 4
         let wind = !stays && next == 0 ? (round + 1) % 4 : round
-        return Game(dealer: next, round: wind, scores: players.map(\.score), mode: mode)
+        return Game(dealer: next, round: wind, scores: players.map(\.score), mode: mode, difficulty: nextDifficulty)
     }
 
     mutating func deal(to seat: Int, replacement: Bool = false) {
@@ -295,9 +316,10 @@ struct Game: Codable {
 
     mutating func discard(_ index: Int) -> Event {
         precondition(phase == .discard)
+        let fromDraw = hasDrawn && index == players[turn].hand.count - 1
         let tile = players[turn].hand.remove(at: index)
         players[turn].hand.sort()
-        players[turn].river.append(Discard(tile: tile))
+        players[turn].river.append(Discard(tile: tile, fromDraw: fromDraw))
         hasDrawn = false
         phase = .response
         choices = []
@@ -307,7 +329,7 @@ struct Game: Codable {
             let options = players[seat].claims(for: tile, canChow: offset == 1, last: wall.isEmpty, wildcard: wildcard)
             if seat == 0 {
                 choices = options
-            } else if let choice = players[seat].preferredChoice(options, wildcard: wildcard) {
+            } else if !options.isEmpty, let choice = opponent(at: seat).preferredChoice(options) {
                 let bid = Bid(seat: seat, choice: choice)
                 if botBid == nil || bid.beats(botBid!, from: turn) { botBid = bid }
             }
@@ -332,10 +354,11 @@ struct Game: Codable {
             if let botBid { return apply(botBid) }
             return draw(for: (turn + 1) % 4)
         }
-        if let choice = players[turn].preferredChoice(choices, wildcard: wildcard) {
+        let bot = opponent(at: turn)
+        if let choice = bot.preferredChoice(choices) {
             return apply(Bid(seat: turn, choice: choice))
         }
-        return discard(players[turn].bestDiscard(wildcard: wildcard))
+        return discard(bot.bestDiscard())
     }
 
     private mutating func apply(_ bid: Bid) -> Event {

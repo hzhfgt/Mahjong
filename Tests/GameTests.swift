@@ -229,7 +229,7 @@ final class GameTests: XCTestCase {
     private func playHands(mode: Game.Mode) throws {
         var game = Game(mode: mode)
         let initial = game.players[0].hand
-        for _ in 0..<40 {
+        for hand in 0..<40 {
             var steps = 0
             while game.phase != .finished && steps < 400 {
                 steps += 1
@@ -241,7 +241,7 @@ final class GameTests: XCTestCase {
                     if let first = game.choices.first {
                         _ = game.choose(first)
                     } else {
-                        _ = game.discard(game.players[0].bestDiscard(wildcard: game.wildcard))
+                        _ = game.discard(game.opponent(at: 0).bestDiscard())
                     }
                 } else {
                     _ = game.advance()
@@ -264,6 +264,7 @@ final class GameTests: XCTestCase {
                 XCTAssertTrue(game.players[winner].canWin(wildcard: game.wildcard))
             }
             XCTAssertEqual(game.result?.changes.reduce(0, +), 0)
+            game.pendingDifficulty = Difficulty.allCases[hand % Difficulty.allCases.count]
             game = game.nextHand()
             XCTAssertNotEqual(game.players[0].hand, initial)
         }

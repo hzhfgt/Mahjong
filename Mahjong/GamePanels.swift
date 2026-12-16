@@ -114,8 +114,15 @@ extension GameController {
     }
 
     func showPause(confirm: Bool = false) {
-        overlay(CGRect(x: 385, y: 286, width: 510, height: confirm ? 337 : 425),
-            title: confirm ? "放弃本局，重新发牌？" : "对局暂停")
+        if confirm {
+            overlay(CGRect(x: 385, y: 286, width: 510, height: 337), title: "放弃本局，重新发牌？")
+        } else {
+            overlay(CGRect(x: 336, y: 190, width: 608, height: 528), title: "对局暂停 · " + game.difficulty.name)
+            let selector = DifficultySelector(frame: CGRect(x: 384, y: 300, width: 512, height: 62),
+                title: "下局难度", selected: game.nextDifficulty)
+            selector.onChange = { [weak self] level in self?.setNextDifficulty(level) }
+            board.addSubview(selector)
+        }
         command(confirm ? "重新发牌" : "继续对局", y: 401) { [weak self] in
             guard let self else { return }
             if confirm {

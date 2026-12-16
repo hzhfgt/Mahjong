@@ -1,16 +1,69 @@
 import UIKit
 
-final class StartView: UIView {
-    private(set) var mode: Game.Mode
-    private var buttons: [Game.Mode: UIButton] = [:]
+final class DifficultySelector: UIView {
+    private(set) var selected: Difficulty
+    var onChange: ((Difficulty) -> Void)?
 
-    init(frame: CGRect, selected: Game.Mode) {
-        mode = selected
+    init(frame: CGRect, title: String, selected: Difficulty) {
+        self.selected = selected
         super.init(frame: frame)
         backgroundColor = .clear
+        let label = UILabel(frame: CGRect(x: 0, y: 0, width: 128, height: frame.height))
+        label.font = .systemFont(ofSize: 26, weight: .semibold)
+        label.textColor = UIColor(rgb: 0xffe29a)
+        label.text = title
+        addSubview(label)
+        let width = (frame.width - 128) / 3
+        for (i, option) in Difficulty.allCases.enumerated() {
+            let button = UIButton(type: .custom)
+            button.frame = CGRect(x: 128 + CGFloat(i) * width, y: 0, width: width, height: frame.height)
+            button.titleLabel?.font = .systemFont(ofSize: 26, weight: .bold)
+            button.setTitle(option.name, for: .normal)
+            button.setTitleColor(UIColor(rgb: 0xd3ebe4), for: .normal)
+            button.setTitleColor(UIColor(rgb: 0x633008), for: .selected)
+            let active = render(button.bounds.size) { _ in
+                gradient(button.bounds.insetBy(dx: 3, dy: 3),
+                    colors: [0xfff3b8, 0xffce64, 0xf3a62c], radius: 6)
+            }
+            button.setBackgroundImage(active, for: .selected)
+            button.isSelected = selected == option
+            button.isExclusiveTouch = true
+            button.addAction(UIAction { [weak self, weak button] _ in
+                guard let self else { return }
+                self.selected = option
+                for case let item as UIButton in self.subviews {
+                    item.isSelected = item === button
+                }
+                self.onChange?(option)
+            }, for: .touchUpInside)
+            addSubview(button)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ rect: CGRect) {
+        let area = CGRect(x: 128, y: 0, width: bounds.width - 128, height: bounds.height)
+        rounded(area, 8, color: UIColor(rgb: 0x548781))
+        rounded(area.insetBy(dx: 2, dy: 2), 6, color: UIColor(rgb: 0x082f34))
+    }
+}
+
+final class StartView: UIView {
+    private(set) var mode: Game.Mode
+    let difficulty: DifficultySelector
+    private var buttons: [Game.Mode: UIButton] = [:]
+
+    init(frame: CGRect, selected: Game.Mode, level: Difficulty) {
+        mode = selected
+        difficulty = DifficultySelector(frame: CGRect(x: 320, y: 603, width: 640, height: 68),
+            title: "对手难度", selected: level)
+        super.init(frame: frame)
+        backgroundColor = .clear
+        addSubview(difficulty)
         for (index, option) in Game.Mode.allCases.enumerated() {
             let button = UIButton(type: .custom)
-            button.frame = CGRect(x: 166 + index * 496, y: 277, width: 452, height: 368)
+            button.frame = CGRect(x: 166 + index * 496, y: 200, width: 452, height: 368)
             button.accessibilityLabel = option.name
             let detail = option == .standard ? "四组一对、七对、十三幺" : "翻一张定癞子，另三张可代任意牌"
             button.accessibilityHint = detail
@@ -56,7 +109,7 @@ final class StartView: UIView {
                 ctx.restoreGState()
             }
             ctx.saveGState()
-            ctx.translateBy(x: 640 + sx * 252, y: 160)
+            ctx.translateBy(x: 640 + sx * 252, y: 118)
             ctx.scaleBy(x: sx, y: 1)
             ctx.setFillColor(gold.cgColor)
             ctx.fill(CGRect(x: 18, y: -1, width: 180, height: 2))
@@ -66,9 +119,9 @@ final class StartView: UIView {
             ctx.restoreGState()
         }
         ctx.setShadow(offset: CGSize(width: 0, height: 5), blur: 4, color: UIColor(rgb: 0x041d20).cgColor)
-        let font = UIFont(name: "STSongti-SC-Black", size: 104) ?? .systemFont(ofSize: 104, weight: .heavy)
+        let font = UIFont(name: "STSongti-SC-Black", size: 92) ?? .systemFont(ofSize: 92, weight: .heavy)
         let title = NSAttributedString(string: "大众麻将", attributes: [.font: font, .foregroundColor: gold])
-        title.draw(at: CGPoint(x: 640 - title.size().width / 2, y: 158 - title.size().height / 2))
+        title.draw(at: CGPoint(x: 640 - title.size().width / 2, y: 116 - title.size().height / 2))
     }
 
     private func modeImage(_ mode: Game.Mode, detail: String, size: CGSize, selected: Bool) -> UIImage {

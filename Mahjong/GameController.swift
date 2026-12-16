@@ -74,6 +74,11 @@ final class GameController: UIViewController {
         }
     }
 
+    func setNextDifficulty(_ level: Difficulty) {
+        game.pendingDifficulty = level == game.difficulty ? nil : level
+        save()
+    }
+
     private func schedule() {
         timer?.invalidate()
         guard active, board.game != nil, !paused, !game.needsInput, game.phase != .finished else { return }
@@ -90,25 +95,32 @@ final class GameController: UIViewController {
         paused = false
         board.game = nil
         board.subviews.forEach { $0.removeFromSuperview() }
-        let menu = StartView(frame: board.bounds, selected: game?.mode ?? .standard)
+        let menu = StartView(frame: board.bounds, selected: game?.mode ?? .standard,
+            level: game?.nextDifficulty ?? .intermediate)
         board.addSubview(menu)
         let start = CGRect(x: 445, y: 713, width: 390, height: 90)
         makeButton("开始游戏", rect: start, image: commandImage("开始游戏", size: start.size, primary: true)) {
             [weak self] in
             guard let self else { return }
-            self.game = self.game?.redeal(mode: menu.mode) ?? Game(mode: menu.mode)
+            let level = menu.difficulty.selected
+            self.game = self.game?.redeal(mode: menu.mode, difficulty: level)
+                ?? Game(mode: menu.mode, difficulty: level)
             self.refresh(.drew(0))
         }
         if let game {
             let title = game.phase == .finished ? "下一局" : "继续上局"
-            let label = title + " · " + game.mode.name
-            let rect = CGRect(x: 445, y: 825, width: 390, height: 66)
+            let detail = game.mode.name + (game.phase == .finished ? "" : " · " + game.difficulty.name)
+            let label = title + " · " + detail
+            let rect = CGRect(x: 403, y: 825, width: 474, height: 66)
             makeButton(title, rect: rect, image: commandImage(label, size: rect.size, primary: false)) {
                 [weak self] in
                 guard let self else { return }
-                if game.phase == .finished { self.game = game.nextHand() }
+                if game.phase == .finished {
+                    self.game.pendingDifficulty = menu.difficulty.selected
+                    self.game = self.game.nextHand()
+                }
                 self.refresh()
-            }.accessibilityValue = game.mode.name
+            }.accessibilityValue = detail
         }
     }
 
