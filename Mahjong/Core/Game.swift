@@ -3,8 +3,11 @@ import Foundation
 struct Meld: Codable, Equatable {
     enum Kind: String, Codable { case chow, pong, openKong, hiddenKong, addedKong }
     var kind: Kind
+    // tiles and called are physical copies. Substitutions only change the displayed faces.
     var tiles: [Tile]
     var called: Tile
+    var represented: [Tile]?
+    var faces: [Tile] { represented ?? tiles }
     var isKong: Bool { tiles.count == 4 }
 
     var label: String {
@@ -36,49 +39,90 @@ struct Player: Codable {
     var river = [Discard]()
     var flowers = [Tile]()
 
-    func canWin(adding tile: Tile? = nil) -> Bool {
+    func canWin(adding tile: Tile? = nil, wildcard: Tile? = nil) -> Bool {
         let cards = hand + (tile.map { [$0] } ?? [])
-        return cards.count + melds.count * 3 == 14 && HandEvaluator.distance(cards, open: melds.count) == -1
+        return cards.count + melds.count * 3 == 14
+            && HandEvaluator.distance(cards, open: melds.count, wildcard: wildcard) == -1
     }
 
-    func claims(for tile: Tile, canChow: Bool, last: Bool) -> [Choice] {
-        var options: [Choice] = canWin(adding: tile) ? [.win] : []
+    func claims(for tile: Tile, canChow: Bool, last: Bool, wildcard: Tile? = nil) -> [Choice] {
+        var options: [Choice] = canWin(adding: tile, wildcard: wildcard) ? [.win] : []
         guard !last else { return options }
-        let count = hand.filter { $0 == tile }.count
-        if count == 3 {
-            options.append(.meld(Meld(kind: .openKong, tiles: Array(repeating: tile, count: 4), called: tile)))
+        let available = HandEvaluator.counts(hand + [tile])
+        let targets = tile == wildcard ? Array(0..<34) : [tile]
+        for target in targets {
+            for kind in [Meld.Kind.openKong, .pong] {
+                let faces = Array(repeating: target, count: kind == .openKong ? 4 : 3)
+                options += meldChoices(kind, faces, available, wildcard, claiming: tile)
+            }
         }
-        if count >= 2 {
-            options.append(.meld(Meld(kind: .pong, tiles: [tile, tile, tile], called: tile)))
-        }
-        if canChow && tile < 27 {
-            for start in (tile - 2)...tile where start >= 0 && start / 9 == (start + 2) / 9 {
-                let sequence = Array(start...(start + 2))
-                if sequence.allSatisfy({ $0 == tile || hand.contains($0) }) {
-                    options.append(.meld(Meld(kind: .chow, tiles: sequence, called: tile)))
+        if canChow && (tile < 27 || tile == wildcard) {
+            for start in 0..<27 where start % 9 <= 6 {
+                let sequence = start...(start + 2)
+                if tile == wildcard || sequence.contains(tile) {
+                    options += meldChoices(.chow, Array(sequence), available, wildcard, claiming: tile)
                 }
             }
         }
         return options
     }
 
-    func drawOptions(last: Bool) -> [Choice] {
-        var options: [Choice] = canWin() ? [.win] : []
+    func drawOptions(last: Bool, wildcard: Tile? = nil) -> [Choice] {
+        var options: [Choice] = canWin(wildcard: wildcard) ? [.win] : []
         guard !last else { return options }
+        let available = HandEvaluator.counts(hand)
         for tile in Set(hand).sorted() {
-            let quad = Array(repeating: tile, count: 4)
-            if hand.filter({ $0 == tile }).count == 4 {
-                options.append(.meld(Meld(kind: .hiddenKong, tiles: quad, called: tile)))
-            } else if melds.contains(where: { $0.kind == .pong && $0.called == tile }) {
-                options.append(.meld(Meld(kind: .addedKong, tiles: quad, called: tile)))
+            options += meldChoices(.hiddenKong, Array(repeating: tile, count: 4), available, wildcard)
+            for pong in melds where pong.kind == .pong && (pong.faces[0] == tile || tile == wildcard) {
+                let faces = pong.faces + [pong.faces[0]]
+                let tiles = pong.tiles + [tile]
+                options.append(.meld(Meld(kind: .addedKong, tiles: tiles, called: tile,
+                    represented: faces == tiles ? nil : faces)))
             }
         }
         return options
     }
 
+    private func meldChoices(
+        _ kind: Meld.Kind, _ faces: [Tile], _ counts: [Int], _ wildcard: Tile?, claiming discard: Tile? = nil
+    ) -> [Choice] {
+        var options: [Choice] = []
+        var available = counts
+        var tiles: [Tile] = []
+        func fill() {
+            let i = tiles.count
+            if i == faces.count {
+                if let discard, !tiles.contains(discard) { return }
+                options.append(.meld(Meld(kind: kind, tiles: tiles, called: discard ?? faces[0],
+                    represented: tiles == faces ? nil : faces)))
+                return
+            }
+            let face = faces[i]
+            // For repeated faces, use naturals before wildcards to avoid permutations.
+            if available[face] > 0 && (i == 0 || face != faces[i - 1] || tiles[i - 1] == face) {
+                tiles.append(face)
+                available[face] -= 1
+                fill()
+                available[face] += 1
+                tiles.removeLast()
+            }
+            if let wildcard, wildcard != face, available[wildcard] > 0 {
+                tiles.append(wildcard)
+                available[wildcard] -= 1
+                fill()
+                available[wildcard] += 1
+                tiles.removeLast()
+            }
+        }
+        fill()
+        return options
+    }
+
     mutating func expose(_ meld: Meld) {
         if meld.kind == .addedKong {
-            let index = melds.firstIndex { $0.kind == .pong && $0.called == meld.called }!
+            let index = melds.firstIndex {
+                $0.kind == .pong && $0.faces[0] == meld.faces[0] && meld.tiles.starts(with: $0.tiles)
+            }!
             melds[index] = meld
             hand.remove(at: hand.firstIndex(of: meld.called)!)
         } else {
@@ -134,9 +178,17 @@ enum Event {
 }
 
 struct Game: Codable {
+    enum Mode: CaseIterable {
+        case standard, pingdingLaizi
+
+        var name: String { self == .standard ? "标准规则" : "平定癞子模式" }
+    }
+
     enum Phase: String, Codable { case discard, response, finished }
     var players: [Player]
     var wall: [Tile]
+    var wildcard: Tile?
+    var mode: Mode { wildcard == nil ? .standard : .pingdingLaizi }
     var round: Int
     var dealer: Int
     var turn: Int
@@ -146,7 +198,10 @@ struct Game: Codable {
     var botBid: Bid?
     var result: Result?
 
-    init(dealer: Int = 0, round: Int = 1, scores: [Int] = [136500, 126300, 58300, 78900]) {
+    init(
+        dealer: Int = 0, round: Int = 1, scores: [Int] = [136500, 126300, 58300, 78900],
+        mode: Mode = .standard
+    ) {
         players = scores.map { Player(score: $0) }
         self.round = round
         self.dealer = dealer
@@ -156,6 +211,11 @@ struct Game: Codable {
             for seat in 0..<4 { deal(to: seat) }
         }
         for seat in players.indices { players[seat].hand.sort() }
+        if mode == .pingdingLaizi {
+            // Reveal one physical, non-flower tile after dealing, before the dealer's first draw.
+            let index = wall.indices.filter { wall[$0] < 34 }.randomElement()!
+            wildcard = wall.remove(at: index)
+        }
         _ = draw(for: dealer)
     }
 
@@ -178,7 +238,7 @@ struct Game: Codable {
         var player = players[0]
         if let index { player.hand.remove(at: index) }
         guard phase != .finished, player.hand.count + 3 * player.melds.count == 13,
-            HandEvaluator.distance(player.hand, open: player.melds.count) == 0
+            HandEvaluator.distance(player.hand, open: player.melds.count, wildcard: wildcard) == 0
         else { return [] }
 
         // A proposed discard moves from our hand to the river, so it stays visible.
@@ -192,16 +252,21 @@ struct Game: Codable {
         }
         let own = HandEvaluator.counts(player.hand + player.melds.flatMap(\.tiles))
         return visible.indices.compactMap { tile in
-            guard own[tile] < 4, player.canWin(adding: tile) else { return nil }
-            return TileWait(tile: tile, remaining: max(0, 4 - visible[tile]))
+            let copies = tile == wildcard ? 3 : 4
+            guard own[tile] < copies, player.canWin(adding: tile, wildcard: wildcard) else { return nil }
+            return TileWait(tile: tile, remaining: max(0, copies - visible[tile]))
         }
+    }
+
+    func redeal(mode: Mode) -> Game {
+        Game(round: round, scores: players.map(\.score), mode: mode)
     }
 
     func nextHand() -> Game {
         let stays = result?.winner == nil || result?.winner == dealer
         let next = stays ? dealer : (dealer + 1) % 4
         let wind = !stays && next == 0 ? (round + 1) % 4 : round
-        return Game(dealer: next, round: wind, scores: players.map(\.score))
+        return Game(dealer: next, round: wind, scores: players.map(\.score), mode: mode)
     }
 
     mutating func deal(to seat: Int, replacement: Bool = false) {
@@ -224,7 +289,7 @@ struct Game: Codable {
         deal(to: seat, replacement: replacement)
         if players[seat].hand.count == before { return finish(winner: nil, from: nil) }
         hasDrawn = true
-        choices = players[seat].drawOptions(last: wall.isEmpty)
+        choices = players[seat].drawOptions(last: wall.isEmpty, wildcard: wildcard)
         return .drew(seat)
     }
 
@@ -239,10 +304,10 @@ struct Game: Codable {
         botBid = nil
         for offset in 1...3 {
             let seat = (turn + offset) % 4
-            let options = players[seat].claims(for: tile, canChow: offset == 1, last: wall.isEmpty)
+            let options = players[seat].claims(for: tile, canChow: offset == 1, last: wall.isEmpty, wildcard: wildcard)
             if seat == 0 {
                 choices = options
-            } else if let choice = players[seat].preferredChoice(options) {
+            } else if let choice = players[seat].preferredChoice(options, wildcard: wildcard) {
                 let bid = Bid(seat: seat, choice: choice)
                 if botBid == nil || bid.beats(botBid!, from: turn) { botBid = bid }
             }
@@ -267,10 +332,10 @@ struct Game: Codable {
             if let botBid { return apply(botBid) }
             return draw(for: (turn + 1) % 4)
         }
-        if let choice = players[turn].preferredChoice(choices) {
+        if let choice = players[turn].preferredChoice(choices, wildcard: wildcard) {
             return apply(Bid(seat: turn, choice: choice))
         }
-        return discard(players[turn].bestDiscard())
+        return discard(players[turn].bestDiscard(wildcard: wildcard))
     }
 
     private mutating func apply(_ bid: Bid) -> Event {

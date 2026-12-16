@@ -113,9 +113,26 @@ final class Artwork {
         text("听", CGPoint(x: 19.5, y: 15), size: 22, color: UIColor(rgb: 0x643002), bold: true)
     }
 
-    func piece(_ tile: Tile, facing seat: Int = 0, standing: Bool = false) -> UIImage {
-        let key = tile + (standing ? 4 : seat) * 34
+    lazy var wildTag = render(CGSize(width: 34, height: 32), scale: 3) { _ in
+        let box = CGRect(x: 0, y: 0, width: 34, height: 32)
+        gradient(box, colors: [0xffedac, 0xffbd36], radius: 6)
+        gradient(box.insetBy(dx: 1.5, dy: 1.5), colors: [0xe64624, 0xa5130b], radius: 5)
+        text("癞", CGPoint(x: 17, y: 15.5), size: 23, color: UIColor(rgb: 0xfff6ca), bold: true)
+    }
+
+    func piece(_ tile: Tile, facing seat: Int = 0, standing: Bool = false, marked: Bool = false) -> UIImage {
+        let orientation = standing ? 4 : seat
+        let key = tile + (orientation + (marked ? 5 : 0)) * 34
         if let image = tiles[key] { return image }
+        if marked {
+            let base = piece(tile, facing: seat, standing: standing)
+            let image = render(base.size, scale: 3) { _ in
+                base.draw(at: .zero)
+                wildTag.draw(in: CGRect(x: 0, y: base.size.height - 19, width: 20, height: 19))
+            }
+            tiles[key] = image
+            return image
+        }
         let side = seat % 2 == 1
         let size = standing ? CGSize(width: 85, height: 117)
             : (side ? CGSize(width: 75, height: 65) : CGSize(width: 60, height: 87))

@@ -1,15 +1,15 @@
 extension Player {
-    func preferredChoice(_ options: [Choice]) -> Choice? {
+    func preferredChoice(_ options: [Choice], wildcard: Tile? = nil) -> Choice? {
         guard !options.isEmpty else { return nil }
         if options.contains(.win) { return .win }
-        let before = HandEvaluator.distance(hand, open: melds.count)
+        let before = HandEvaluator.distance(hand, open: melds.count, wildcard: wildcard)
         var best: Choice?
         var threshold = before
         for option in options {
             guard case .meld(let meld) = option else { continue }
             var candidate = self
             candidate.expose(meld)
-            let after = HandEvaluator.distance(candidate.hand, open: candidate.melds.count)
+            let after = HandEvaluator.distance(candidate.hand, open: candidate.melds.count, wildcard: wildcard)
             if after < threshold || (meld.isKong && after == threshold && best == nil) {
                 threshold = after
                 best = option
@@ -18,7 +18,7 @@ extension Player {
         return best
     }
 
-    func bestDiscard() -> Int {
+    func bestDiscard(wildcard: Tile? = nil) -> Int {
         let counts = HandEvaluator.counts(hand)
         var seen = Set<Tile>()
         var worst = 0
@@ -26,7 +26,7 @@ extension Player {
         for (index, tile) in hand.enumerated() where seen.insert(tile).inserted {
             var rest = hand
             rest.remove(at: index)
-            let distance = HandEvaluator.distance(rest, open: melds.count)
+            let distance = HandEvaluator.distance(rest, open: melds.count, wildcard: wildcard)
             // Prefer keeping connected tiles when two discards have the same distance.
             var value = 8 * (counts[tile] - 1)
             if tile < 27 {
@@ -38,7 +38,7 @@ extension Player {
                     }
                 }
             }
-            let cost = 100 * distance + value
+            let cost = 100 * distance + value + (tile == wildcard ? 50 : 0)
             if cost < bestCost {
                 bestCost = cost
                 worst = index

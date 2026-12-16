@@ -28,8 +28,8 @@ enum HandEvaluator {
         context.evaluateScript(try! String(contentsOf: url, encoding: .utf8))
         return context.evaluateScript(
             """
-            (function(tiles, open) {
-                const hand = { _bingpai: {}, _fulou: Array(open) };
+            (function(tiles, open, wilds) {
+                const hand = { _bingpai: {}, _fulou: Array(open), wilds };
                 for (const s of "mspz") hand._bingpai[s] = Array(s === "z" ? 8 : 10).fill(0);
                 for (const t of tiles) hand._bingpai["mspz"[Math.floor(t/9)]][t%9 + 1]++;
                 return module.exports.xiangting(hand);
@@ -38,13 +38,17 @@ enum HandEvaluator {
     }()
 
     // -1: won, 0: ready, positive: distance from a ready hand.
-    static func distance(_ hand: [Tile], open: Int) -> Int {
-        let value = Int(evaluate.call(withArguments: [hand, open]).toInt32())
+    static func distance(_ hand: [Tile], open: Int, wildcard: Tile? = nil) -> Int {
+        // The solver counts missing tiles even for short hands. Each wildcard
+        // fills one missing position, without enumerating 34^n substitutions.
+        let natural = wildcard.map { wild in hand.filter { $0 != wild } } ?? hand
+        let wilds = hand.count - natural.count
+        let value = Int(evaluate.call(withArguments: [natural, open, wilds]).toInt32()) - wilds
         guard open == 0 else { return value }
         // In this variant four identical tiles can supply two of the seven pairs.
-        let pairs = hand.count - Set(hand).count
-        if pairs < 2 { return value }
-        return min(value, 6 - counts(hand).reduce(0) { $0 + $1 / 2 })
+        if wilds == 0 && hand.count - Set(hand).count < 2 { return value }
+        let pairs = counts(natural).reduce(0) { $0 + $1 / 2 }
+        return min(value, 6 - min(hand.count / 2, pairs + wilds))
     }
 
     static func counts(_ hand: [Tile]) -> [Int] {

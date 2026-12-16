@@ -19,9 +19,9 @@ final class GameController: UIViewController {
     let board = TableView(frame: CGRect(x: 0, y: 0, width: 1280, height: 960))
     let art = Artwork.shared
     let sounds = Sounds()
-    var game =
+    var game: Game! =
         UserDefaults.standard.data(forKey: saveKey)
-        .flatMap { try? JSONDecoder().decode(Game.self, from: $0) } ?? Game()
+        .flatMap { try? JSONDecoder().decode(Game.self, from: $0) }
     var paused = false
     private var active = false
     private var timer: Timer?
@@ -36,7 +36,7 @@ final class GameController: UIViewController {
         view.backgroundColor = UIColor(rgb: 0x0e2e35)
         board.backgroundColor = view.backgroundColor
         view.addSubview(board)
-        refresh()
+        showStart()
     }
 
     override func viewDidLayoutSubviews() {
@@ -69,19 +69,46 @@ final class GameController: UIViewController {
     }
 
     private func save() {
-        if let data = try? JSONEncoder().encode(game) {
+        if let game, let data = try? JSONEncoder().encode(game) {
             UserDefaults.standard.set(data, forKey: Self.saveKey)
         }
     }
 
     private func schedule() {
         timer?.invalidate()
-        guard active, !paused, !game.needsInput, game.phase != .finished else { return }
+        guard active, board.game != nil, !paused, !game.needsInput, game.phase != .finished else { return }
         let delay = game.phase == .response ? 0.64 : (game.hasDrawn ? 0.41 : 0.84)
         timer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
             guard let self else { return }
             let event = self.game.advance()
             self.refresh(event)
+        }
+    }
+
+    func showStart() {
+        timer?.invalidate()
+        paused = false
+        board.game = nil
+        board.subviews.forEach { $0.removeFromSuperview() }
+        let menu = StartView(frame: board.bounds, selected: game?.mode ?? .standard)
+        board.addSubview(menu)
+        let start = CGRect(x: 445, y: 713, width: 390, height: 90)
+        makeButton("开始游戏", rect: start, image: commandImage("开始游戏", size: start.size, primary: true)) {
+            [weak self] in
+            guard let self else { return }
+            self.game = self.game?.redeal(mode: menu.mode) ?? Game(mode: menu.mode)
+            self.refresh(.drew(0))
+        }
+        if let game {
+            let title = game.phase == .finished ? "下一局" : "继续上局"
+            let label = title + " · " + game.mode.name
+            let rect = CGRect(x: 445, y: 825, width: 390, height: 66)
+            makeButton(title, rect: rect, image: commandImage(label, size: rect.size, primary: false)) {
+                [weak self] in
+                guard let self else { return }
+                if game.phase == .finished { self.game = game.nextHand() }
+                self.refresh()
+            }.accessibilityValue = game.mode.name
         }
     }
 
@@ -110,6 +137,14 @@ final class GameController: UIViewController {
             self?.sounds.stopVoice()
             self?.refresh()
         }.accessibilityIdentifier = "pause"
+        if let wildcard = game.wildcard {
+            let badge = UIImageView(image: art.piece(wildcard))
+            badge.frame = CGRect(x: 450, y: 21, width: 54, height: 78)
+            badge.isAccessibilityElement = true
+            badge.accessibilityLabel = "本局癞子：" + Tiles.name(wildcard)
+            badge.accessibilityIdentifier = "wildcard"
+            board.addSubview(badge)
+        }
         showHand()
         if let event { animate(event) }
         if let result = game.result {
@@ -158,6 +193,12 @@ final class GameController: UIViewController {
             button.face.image = art.piece(tile, standing: true)
             button.face.frame = button.bounds
             button.addSubview(button.face)
+            if tile == game.wildcard {
+                button.accessibilityLabel = Tiles.name(tile) + "，癞子"
+                let badge = UIImageView(image: art.wildTag)
+                badge.frame = CGRect(x: 1, y: -9, width: 34, height: 32)
+                button.face.addSubview(badge)
+            }
             if let waits = options[tile] {
                 button.waits = waits
                 button.accessibilityValue = waitDescription(waits)
@@ -242,7 +283,7 @@ final class GameController: UIViewController {
             sounds.announce(tile, seat: seat)
             guard motion else { return }
             let rect = board.riverRect(seat: seat, index: game.players[seat].river.count - 1)
-            let view = UIImageView(image: art.piece(tile))
+            let view = UIImageView(image: art.piece(tile, marked: tile == game.wildcard))
             let centers = [
                 CGPoint(x: 640, y: 561), CGPoint(x: 846, y: 424),
                 CGPoint(x: 640, y: 292), CGPoint(x: 434, y: 424),

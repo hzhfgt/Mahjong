@@ -1,12 +1,13 @@
 import XCTest
 
 final class TableTests: XCTestCase {
-    private func launchTable(hand: [Int]) throws -> XCUIApplication {
+    private func launchTable(hand: [Int], wildcard: Int? = nil) throws -> XCUIApplication {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .landscapeRight
         let app = XCUIApplication()
         let rivers = [[15, 23, 19, 28, 30], [31, 7, 3, 10, 25], [33, 13, 6, 9, 1], [29, 3, 14, 23, 17]]
         var wall = Array(repeating: Array(0..<34), count: 4).flatMap { $0 }
+        if let wildcard { wall.remove(at: wall.firstIndex(of: wildcard)!) }
         for tile in hand + rivers.flatMap({ $0 }) { wall.remove(at: wall.firstIndex(of: tile)!) }
         var players = [[String: Any]]()
         for seat in 0..<4 {
@@ -16,16 +17,74 @@ final class TableTests: XCTestCase {
             players.append(["score": [136500, 126300, 58300, 78900][seat], "hand": cards,
                 "melds": [], "flowers": [34 + seat], "river": river])
         }
-        let game: [String: Any] = [
+        var game: [String: Any] = [
             "players": players, "wall": wall + Array(38..<42), "round": 1, "dealer": 0, "turn": 0,
             "phase": "discard", "hasDrawn": true, "choices": [],
         ]
+        game["wildcard"] = wildcard
         // Override the saved game in the launch argument domain, without test hooks in the app.
         let data = try JSONSerialization.data(withJSONObject: game)
         app.launchArguments = ["-local.table.v1", "<" + data.map { String(format: "%02x", $0) }.joined() + ">"]
         app.launch()
+        app.buttons["继续上局"].tap()
         XCTAssertTrue(app.buttons["tile.13"].waitForExistence(timeout: 8))
         return app
+    }
+
+    func testStartAndSwitchModes() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeRight
+        let app = XCUIApplication()
+        app.launch()
+        let buttons = app.buttons
+        let wild = buttons["平定癞子模式"]
+        XCTAssertTrue(wild.waitForExistence(timeout: 8))
+        XCTAssertFalse(buttons["pause"].exists)
+        wild.tap()
+        XCTAssertTrue(wild.isSelected)
+        XCTAssertFalse(buttons["标准规则"].isSelected)
+        let menu = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        menu.name = "Mode selection"
+        menu.lifetime = .keepAlways
+        add(menu)
+        buttons["开始游戏"].tap()
+        let indicator = app.images["wildcard"]
+        XCTAssertTrue(indicator.waitForExistence(timeout: 3))
+        let before = indicator.label
+        let hand = (0..<14).map { buttons["tile.\($0)"].label }
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(wild.isSelected)
+        buttons["继续上局"].tap()
+        XCTAssertEqual(indicator.label, before)
+        XCTAssertEqual((0..<14).map { buttons["tile.\($0)"].label }, hand)
+        buttons["pause"].tap()
+        buttons["重新发牌"].tap()
+        buttons["重新发牌"].firstMatch.tap()
+        XCTAssertTrue(indicator.exists)
+        buttons["pause"].tap()
+        buttons["返回首页"].tap()
+        buttons["标准规则"].tap()
+        buttons["开始游戏"].tap()
+        XCTAssertTrue(buttons["tile.13"].exists)
+        XCTAssertFalse(indicator.exists)
+    }
+
+    func testWildcardWaitsFitTable() throws {
+        let app = try launchTable(hand: [0, 1, 2, 9, 10, 11, 18, 19, 20, 27, 27, 27, 32, 7], wildcard: 32)
+        XCTAssertEqual(app.images["wildcard"].label, "本局癞子：发")
+        XCTAssertEqual(app.buttons["tile.12"].label, "发，癞子")
+        app.buttons["tile.13"].tap()
+        let preview = app.images["wait.preview"]
+        XCTAssertEqual(preview.label.components(separatedBy: "、").count, 34)
+        XCTAssertTrue(preview.label.contains("发剩2张"))
+        XCTAssertTrue(app.frame.contains(preview.frame))
+        let snapshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        snapshot.name = "Wildcard waits"
+        snapshot.lifetime = .keepAlways
+        add(snapshot)
+        app.buttons["wait.confirm"].tap()
+        XCTAssertTrue(app.frame.contains(app.images["wait.strip"].frame))
     }
 
     func testSingleReleaseAndCancel() throws {
@@ -83,8 +142,9 @@ final class TableTests: XCTestCase {
         app.launch()
         let buttons = app.buttons
         let pause = buttons["pause"]
+        buttons["标准规则"].tap()
+        buttons["开始游戏"].tap()
         XCTAssertTrue(pause.waitForExistence(timeout: 8))
-        if buttons["下一局"].exists { buttons["下一局"].tap() }
         pause.tap()
         buttons["重新发牌"].tap()
         buttons["重新发牌"].firstMatch.tap()
@@ -95,6 +155,7 @@ final class TableTests: XCTestCase {
         sound.tap()
         app.terminate()
         app.launch()
+        buttons["继续上局"].tap()
         XCTAssertTrue(first.waitForExistence(timeout: 5))
         XCTAssertEqual(before, (0..<14).map { buttons["tile.\($0)"].label })
         sound.tap()

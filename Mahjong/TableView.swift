@@ -7,6 +7,7 @@ final class TableView: UIView {
 
     override func draw(_ rect: CGRect) {
         art.felt.draw(in: bounds)
+        guard game != nil else { return }
         UIGraphicsGetCurrentContext()?.interpolationQuality = .high
         drawHUD()
         drawCompass()
@@ -24,6 +25,10 @@ final class TableView: UIView {
         rounded(CGRect(x: 260, y: 44, width: 100, height: 41), 10, color: UIColor.black.withAlphaComponent(0.25))
         drawBack(in: CGRect(x: 262, y: 48, width: 22, height: 32))
         text(String(game.wall.count), CGPoint(x: 322, y: 65), size: 26)
+        if game.wildcard != nil {
+            rounded(CGRect(x: 377, y: 35, width: 133, height: 57), 8, color: UIColor(rgb: 0x08292c, alpha: 0.8))
+            text("癞子", CGPoint(x: 414, y: 63), size: 24, color: UIColor(rgb: 0xffdb73), bold: true)
+        }
         drawControl(muted ? "speaker.slash.fill" : "speaker.wave.2.fill", x: 1075)
         drawControl("rectangle.portrait.and.arrow.right", x: 1175)
 
@@ -103,7 +108,8 @@ final class TableView: UIView {
             ctx.strokePath()
             ctx.restoreGState()
         }
-        text("大众麻将", CGPoint(x: 0, y: -82), size: 28, color: UIColor(rgb: 0x95d7c6), bold: true)
+        let title = game.mode == .standard ? "大众麻将" : game.mode.name
+        text(title, CGPoint(x: 0, y: -82), size: 28, color: UIColor(rgb: 0x95d7c6), bold: true)
         let rim = CGRect(x: -65, y: -65, width: 130, height: 130)
         rounded(rim, 34, color: UIColor(rgb: 0x07393b))
         gradient(rim.insetBy(dx: 3, dy: 3), colors: [0x136869, 0x0b4748], radius: 31)
@@ -153,7 +159,7 @@ final class TableView: UIView {
             for meld in player.melds {
                 x += 12 * scale
                 for (index, tile) in meld.tiles.prefix(3).enumerated() {
-                    let sideways = meld.kind == .chow && tile == meld.called
+                    let sideways = meld.kind == .chow && index == meld.tiles.firstIndex(of: meld.called)
                     let w: CGFloat = sideways ? 74 : 60
                     let h: CGFloat = sideways ? 65 : 87
                     let rect = CGRect(x: x, y: 173 - (h - 7) * scale, width: w * scale, height: h * scale)
@@ -181,7 +187,7 @@ final class TableView: UIView {
             if !left { showBacks() }
             for meld in player.melds {
                 for (index, tile) in meld.tiles.prefix(3).enumerated() {
-                    let sideways = meld.kind == .chow && tile == meld.called
+                    let sideways = meld.kind == .chow && index == meld.tiles.firstIndex(of: meld.called)
                     let w: CGFloat = sideways ? 52 : 67
                     let h: CGFloat = sideways ? 70 : 57
                     let rect = CGRect(x: left ? 140 + (67 - w) : 1066, y: y, width: w, height: h * scale)
@@ -198,10 +204,11 @@ final class TableView: UIView {
         if meld.kind == .hiddenKong && index != 1 {
             gradient(rect, colors: [0xc8cfb2, 0x739409, 0x345803], radius: 6)
         } else {
-            art.piece(tile, facing: seat).draw(in: rect)
+            art.piece(meld.faces[index], facing: seat, marked: tile == game.wildcard).draw(in: rect)
         }
         if index == 1 && meld.isKong {
-            art.piece(tile, facing: seat).draw(in: rect.offsetBy(dx: 0, dy: -14))
+            art.piece(meld.faces[3], facing: seat, marked: meld.tiles[3] == game.wildcard)
+                .draw(in: rect.offsetBy(dx: 0, dy: -14))
         }
     }
 
@@ -256,7 +263,7 @@ final class TableView: UIView {
         for index in indices {
             let discard = river[index]
             let rect = riverRect(seat: seat, index: index)
-            art.piece(discard.tile, facing: seat).draw(in: rect)
+            art.piece(discard.tile, facing: seat, marked: discard.tile == game.wildcard).draw(in: rect)
             if discard.taken {
                 rounded(rect, 6, color: UIColor.black.withAlphaComponent(0.29))
             }

@@ -120,8 +120,114 @@ final class GameTests: XCTestCase {
         }
     }
 
-    func testCompleteRandomHandsAndRestoration() throws {
+    func testWildcardDealAndSave() throws {
+        let standard = Game()
+        let oldSave = try JSONEncoder().encode(standard)
+        XCTAssertEqual(try JSONDecoder().decode(Game.self, from: oldSave).mode, .standard)
+        XCTAssertNil(standard.wildcard)
+        var game = Game(mode: .pingdingLaizi)
+        for _ in 0..<50 {
+            let wildcard = try XCTUnwrap(game.wildcard)
+            XCTAssertTrue((0..<34).contains(wildcard))
+            let inPlay = game.wall + game.players.flatMap { $0.hand + $0.flowers }
+            XCTAssertEqual(inPlay.filter { $0 == wildcard }.count, 3)
+            XCTAssertEqual((inPlay + [wildcard]).sorted(), Tiles.wall.sorted())
+            XCTAssertEqual(game.players.map(\.hand.count), [14, 13, 13, 13])
+            let restored = try JSONDecoder().decode(Game.self, from: JSONEncoder().encode(game))
+            XCTAssertEqual(restored.wildcard, wildcard)
+            XCTAssertEqual(restored.wall, game.wall)
+            XCTAssertEqual(restored.choices, game.choices)
+            game = restored.nextHand()
+        }
+    }
+
+    func testWildcardWins() {
+        let hands = [
+            [0, 1, 33, 12, 12, 12, 23, 24, 25, 30, 30, 30, 32, 32],
+            [0, 2, 33, 12, 12, 33, 23, 24, 25, 30, 30, 30, 32, 33],
+            [0, 0, 0, 0, 6, 6, 9, 9, 12, 12, 27, 29, 33, 33],
+            [0, 8, 9, 17, 18, 26, 27, 28, 29, 30, 31, 31, 33, 33],
+            [27, 27, 27, 27, 28, 28, 28, 28, 0, 1, 2, 33, 33, 33],
+        ]
+        for hand in hands {
+            let player = Player(score: 0, hand: hand)
+            XCTAssertFalse(player.canWin())
+            XCTAssertTrue(player.canWin(wildcard: 33))
+            XCTAssertTrue(player.drawOptions(last: true, wildcard: 33).contains(.win))
+        }
+        let player = Player(score: 0, hand: [0, 3, 33, 9, 10, 11, 18, 19, 20, 28, 28, 28, 30, 30])
+        XCTAssertFalse(player.canWin(wildcard: 33))
+    }
+
+    func testWildcardWaitsAndClaimedWin() {
         var game = Game()
+        game.wildcard = 33
+        game.players[0].hand = [0, 1, 2, 9, 10, 11, 18, 19, 20, 27, 27, 4, 5, 7]
+        game.players[1].river = [Discard(tile: 33)]
+        XCTAssertEqual(game.readyDiscards[7], [
+            TileWait(tile: 3, remaining: 4), TileWait(tile: 6, remaining: 4), TileWait(tile: 33, remaining: 2),
+        ])
+        game.players[0].hand[13] = 33
+        XCTAssertEqual(game.readyDiscards[33]?.last, TileWait(tile: 33, remaining: 1))
+        game.players[0].hand.removeLast()
+        game.turn = 3
+        game.players[3].hand = [33]
+        _ = game.discard(0)
+        XCTAssertTrue(game.choices.contains(.win))
+        _ = game.choose(.win)
+        XCTAssertEqual(game.result?.winner, 0)
+        XCTAssertEqual(game.result?.from, 3)
+        XCTAssertTrue(game.players[0].canWin(wildcard: 33))
+    }
+
+    func testWildcardMeldsKeepPhysicalTiles() throws {
+        var player = Player(score: 0, hand: [0, 33, 27, 33, 27, 9, 10, 11, 18, 19, 20, 31, 31])
+        let chow = Meld(kind: .chow, tiles: [0, 33, 2], called: 2, represented: [0, 1, 2])
+        XCTAssertFalse(player.claims(for: 2, canChow: false, last: false, wildcard: 33).contains(.meld(chow)))
+        XCTAssertTrue(player.claims(for: 2, canChow: true, last: false, wildcard: 33).contains(.meld(chow)))
+        player.expose(chow)
+        let options = player.claims(for: 27, canChow: false, last: false, wildcard: 33)
+        let pong = Meld(kind: .pong, tiles: [27, 27, 33], called: 27, represented: [27, 27, 27])
+        XCTAssertTrue(options.contains(.meld(pong)))
+        XCTAssertTrue(options.contains(.meld(Meld(kind: .openKong, tiles: [27, 27, 27, 33], called: 27,
+            represented: [27, 27, 27, 27]))))
+        player.expose(pong)
+        let added = Meld(kind: .addedKong, tiles: [27, 27, 33, 27], called: 27, represented: [27, 27, 27, 27])
+        XCTAssertTrue(player.drawOptions(last: false, wildcard: 33).contains(.meld(added)))
+        player.expose(added)
+        XCTAssertEqual(player.melds, [chow, added])
+        XCTAssertEqual(player.hand, [9, 10, 11, 18, 19, 20, 31, 31])
+        XCTAssertTrue(player.canWin(wildcard: 33))
+        let restored = try JSONDecoder().decode(Player.self, from: JSONEncoder().encode(player))
+        XCTAssertEqual(restored.melds, player.melds)
+        let triple = Player(score: 0, hand: [1, 1, 1, 33])
+        XCTAssertTrue(triple.drawOptions(last: false, wildcard: 33).contains(.meld(
+            Meld(kind: .hiddenKong, tiles: [1, 1, 1, 33], called: 1, represented: [1, 1, 1, 1]))))
+    }
+
+    func testDiscardedWildcardAndVisibleCounts() {
+        var game = Game()
+        game.wildcard = 33
+        game.players[0].hand = [0, 1, 2, 9, 10, 11, 18, 19, 20, 27, 27, 4, 5]
+        game.players[1] = Player(score: 0, hand: [3, 3, 9, 10, 11, 18, 19, 20, 27, 27, 28, 30, 31])
+        game.players[2].hand = []
+        game.players[3].hand = [33]
+        game.turn = 3
+        _ = game.discard(0)
+        _ = game.choose(nil)
+        let pong = Meld(kind: .pong, tiles: [3, 3, 33], called: 33, represented: [3, 3, 3])
+        XCTAssertEqual(game.players[1].melds, [pong])
+        XCTAssertEqual(game.winningTiles(), [
+            TileWait(tile: 3, remaining: 2), TileWait(tile: 6, remaining: 4), TileWait(tile: 33, remaining: 2),
+        ])
+    }
+
+    func testCompleteRandomHandsAndRestoration() throws {
+        for mode in Game.Mode.allCases { try playHands(mode: mode) }
+    }
+
+    private func playHands(mode: Game.Mode) throws {
+        var game = Game(mode: mode)
         let initial = game.players[0].hand
         for _ in 0..<40 {
             var steps = 0
@@ -135,12 +241,14 @@ final class GameTests: XCTestCase {
                     if let first = game.choices.first {
                         _ = game.choose(first)
                     } else {
-                        _ = game.discard(game.players[0].bestDiscard())
+                        _ = game.discard(game.players[0].bestDiscard(wildcard: game.wildcard))
                     }
                 } else {
                     _ = game.advance()
                 }
                 var tiles = game.wall
+                XCTAssertEqual(game.mode, mode)
+                if let wildcard = game.wildcard { tiles.append(wildcard) }
                 for (seat, player) in game.players.enumerated() {
                     tiles += player.hand + player.flowers + player.melds.flatMap(\.tiles)
                     tiles += player.river.filter { !$0.taken }.map(\.tile)
@@ -152,6 +260,9 @@ final class GameTests: XCTestCase {
                 XCTAssertEqual(tiles.sorted(), Tiles.wall.sorted())
             }
             XCTAssertNotNil(game.result)
+            if let winner = game.result?.winner {
+                XCTAssertTrue(game.players[winner].canWin(wildcard: game.wildcard))
+            }
             XCTAssertEqual(game.result?.changes.reduce(0, +), 0)
             game = game.nextHand()
             XCTAssertNotEqual(game.players[0].hand, initial)
