@@ -1,5 +1,19 @@
 import UIKit
 
+private final class HandButton: UIButton {
+    static let markerFrame = CGRect(x: 23, y: 111, width: 39, height: 31)
+    let face = UIImageView()
+    var waits: [TileWait] = []
+
+    var touchArea: CGRect {
+        waits.isEmpty ? bounds : bounds.union(Self.markerFrame)
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        touchArea.contains(point)
+    }
+}
+
 final class GameController: UIViewController {
     private static let saveKey = "local.table.v1"
     let board = TableView(frame: CGRect(x: 0, y: 0, width: 1280, height: 960))
@@ -11,7 +25,8 @@ final class GameController: UIViewController {
     var paused = false
     private var active = false
     private var timer: Timer?
-    private var selected: UIButton?
+    private var selected: HandButton?
+    private var preview: UIView?
 
     override var prefersStatusBarHidden: Bool { true }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
@@ -32,13 +47,19 @@ final class GameController: UIViewController {
         let x = max(size.width, size.height) / 1280
         let y = min(size.width, size.height) / 960
         let scale = min(x, y)
+        let scaleX = min(x, scale * 1.09)
+        let scaleY = min(y, scale * 1.05)
         board.transform = CGAffineTransform(rotationAngle: portrait ? .pi / 2 : 0)
-            .scaledBy(x: min(x, scale * 1.09), y: min(y, scale * 1.05))
+            .scaledBy(x: scaleX, y: scaleY)
+        let pixelScale = view.traitCollection.displayScale * max(scaleX, scaleY)
+        if board.contentScaleFactor != pixelScale { board.contentScaleFactor = pixelScale }
     }
 
     func suspend() {
         active = false
         timer?.invalidate()
+        select(nil)
+        sounds.stopVoice()
         save()
     }
 
@@ -67,6 +88,7 @@ final class GameController: UIViewController {
     func refresh(_ event: Event? = nil, confirmRestart: Bool = false) {
         board.subviews.forEach { $0.removeFromSuperview() }
         selected = nil
+        preview = nil
         board.game = game
         board.muted = sounds.muted
         makeButton("取消选牌", rect: board.bounds) { [weak self] in self?.select(nil) }
@@ -85,6 +107,7 @@ final class GameController: UIViewController {
         speaker.accessibilityIdentifier = "sound"
         makeButton("暂停对局", rect: CGRect(x: 1172, y: 17, width: 86, height: 86)) { [weak self] in
             self?.paused = true
+            self?.sounds.stopVoice()
             self?.refresh()
         }.accessibilityIdentifier = "pause"
         showHand()
@@ -118,53 +141,88 @@ final class GameController: UIViewController {
     private func showHand() {
         let player = game.players[0]
         let canPlay = game.turn == 0 && game.phase == .discard && !paused
+        let options = canPlay ? game.readyDiscards : [:]
+        if !paused && !canPlay {
+            let waits = game.winningTiles()
+            if !waits.isEmpty { board.addSubview(waitStrip(waits)) }
+        }
         for (index, tile) in player.hand.enumerated() {
             let gap = game.turn == 0 && game.hasDrawn && index == player.hand.count - 1
             let x = board.handStart + CGFloat(index) * 85 + (gap ? 10 : 0)
             let frame = CGRect(x: x, y: 743, width: 85, height: 117)
-            let button = UIButton(type: .custom)
+            let button = HandButton(type: .custom)
             button.frame = frame
             button.tag = index
             button.accessibilityLabel = Tiles.name(tile)
             button.accessibilityIdentifier = "tile.\(index)"
-            button.setBackgroundImage(art.piece(tile, standing: true), for: .normal)
+            button.face.image = art.piece(tile, standing: true)
+            button.face.frame = button.bounds
+            button.addSubview(button.face)
+            if let waits = options[tile] {
+                button.waits = waits
+                button.accessibilityValue = waitDescription(waits)
+                let tag = UIImageView(image: art.readyTag)
+                tag.frame = HandButton.markerFrame
+                button.face.addSubview(tag)
+            }
             button.isUserInteractionEnabled = canPlay
             button.isExclusiveTouch = true
-            button.addTarget(self, action: #selector(tapped(_:)), for: .touchUpInside)
-            let swipe = UISwipeGestureRecognizer(target: self, action: #selector(swiped(_:)))
-            swipe.direction = .up
-            button.addGestureRecognizer(swipe)
+            button.addTarget(self, action: #selector(pressed(_:)), for: .touchDown)
+            button.addTarget(self, action: #selector(released(_:event:)), for: [.touchUpInside, .touchUpOutside])
+            button.addTarget(self, action: #selector(cancelPress), for: .touchCancel)
             board.addSubview(button)
         }
     }
 
-    @objc private func swiped(_ gesture: UISwipeGestureRecognizer) {
-        guard let button = gesture.view as? UIButton else { return }
-        discard(button)
+    @objc private func pressed(_ button: HandButton) {
+        select(button)
+        if !button.waits.isEmpty { sounds.play(.select) }
     }
 
-    @objc private func tapped(_ button: UIButton) {
-        if button === selected {
+    @objc private func cancelPress() { select(nil) }
+
+    @objc private func released(_ button: HandButton, event: UIEvent?) {
+        // The face rises, but the hit area stays put. A swipe up also commits on release.
+        if let point = event?.touches(for: button)?.first?.location(in: button) {
+            let dx = abs(point.x - button.bounds.midX)
+            let upwards = point.y < 0 && dx < button.bounds.width + abs(point.y) * 0.5
+            guard button.touchArea.insetBy(dx: -8, dy: -12).contains(point) || upwards else {
+                select(nil)
+                return
+            }
+        }
+        if button.waits.isEmpty {
             discard(button)
-        } else {
+        } else if selected !== button {
             select(button)
-            sounds.play(.select)
         }
     }
 
-    private func select(_ button: UIButton?) {
+    private func select(_ button: HandButton?) {
+        guard selected !== button else { return }
+        preview?.removeFromSuperview()
+        preview = nil
         let previous = selected
         previous?.accessibilityTraits.remove(.selected)
         button?.accessibilityTraits.insert(.selected)
-        UIView.animate(withDuration: 0.1) {
-            previous?.transform = .identity
-            button?.transform = CGAffineTransform(translationX: 0, y: -27)
+        let duration = UIAccessibility.isReduceMotionEnabled ? 0 : 0.09
+        UIView.animate(withDuration: duration, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+            previous?.face.transform = .identity
+            button?.face.transform = CGAffineTransform(translationX: 0, y: -27)
         }
         selected = button
+        guard let button, !button.waits.isEmpty else { return }
+        let panel = waitPreview(discard: game.players[0].hand[button.tag], waits: button.waits) {
+            [weak self, weak button] confirm in
+            guard let self, let button, self.selected === button else { return }
+            if confirm { self.discard(button) } else { self.select(nil) }
+        }
+        board.addSubview(panel)
+        preview = panel
     }
 
     private func discard(_ button: UIButton) {
-        guard game.turn == 0, game.phase == .discard, button.superview == board, !paused else { return }
+        guard active, game.turn == 0, game.phase == .discard, button.superview == board, !paused else { return }
         let event = game.discard(button.tag)
         refresh(event)
     }
@@ -174,11 +232,14 @@ final class GameController: UIViewController {
         switch event {
         case .drew(let seat):
             sounds.play(.draw)
-            guard seat == 0, motion, let button = board.subviews.last else { return }
-            button.transform = CGAffineTransform(translationX: 0, y: -26)
-            UIView.animate(withDuration: 0.22) { button.transform = .identity }
+            guard seat == 0, motion, let button = board.subviews.last as? HandButton else { return }
+            button.face.transform = CGAffineTransform(translationX: 0, y: -26)
+            UIView.animate(withDuration: 0.22, delay: 0, options: .allowUserInteraction) {
+                button.face.transform = .identity
+            }
         case .discarded(let seat, let tile):
             sounds.play(.discard)
+            sounds.announce(tile, seat: seat)
             guard motion else { return }
             let rect = board.riverRect(seat: seat, index: game.players[seat].river.count - 1)
             let view = UIImageView(image: art.piece(tile))

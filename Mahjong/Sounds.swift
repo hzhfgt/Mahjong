@@ -18,11 +18,15 @@ final class Sounds {
     var muted = UserDefaults.standard.bool(forKey: "muted") {
         didSet {
             UserDefaults.standard.set(muted, forKey: "muted")
-            if muted { for player in players.values { player.stop() } }
+            if muted {
+                stopVoice()
+                for player in players.values { player.stop() }
+            }
         }
     }
 
     private var players: [Effect: AVAudioPlayer] = [:]
+    private var voice: AVAudioPlayer?
 
     init() {
         try? AVAudioSession.sharedInstance().setCategory(.ambient)
@@ -33,6 +37,25 @@ final class Sounds {
         if players[effect] == nil { players[effect] = try? AVAudioPlayer(data: sound(effect)) }
         players[effect]?.currentTime = 0
         players[effect]?.play()
+    }
+
+    func announce(_ tile: Tile, seat: Int) {
+        guard !muted else { return }
+        // Each seat has its own offline Mandarin voice, even on devices without Chinese system voices.
+        let name = String(format: "call%d-%02d", seat, tile)
+        guard let url = Bundle.main.url(forResource: name, withExtension: "m4a"),
+            let player = try? AVAudioPlayer(contentsOf: url)
+        else {
+            assertionFailure("Missing tile call: \(name)")
+            return
+        }
+        voice = player
+        player.play(atTime: player.deviceCurrentTime + 0.05)
+    }
+
+    func stopVoice() {
+        voice?.stop()
+        voice = nil
     }
 
     // A pair of short, inharmonic transients gives a tile its click without an audio asset.

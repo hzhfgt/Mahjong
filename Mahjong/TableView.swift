@@ -7,6 +7,7 @@ final class TableView: UIView {
 
     override func draw(_ rect: CGRect) {
         art.felt.draw(in: bounds)
+        UIGraphicsGetCurrentContext()?.interpolationQuality = .high
         drawHUD()
         drawCompass()
         for seat in 1...3 { drawOpponent(seat) }
@@ -15,89 +16,124 @@ final class TableView: UIView {
     }
 
     private func drawHUD() {
-        func stamp(_ x: Int, _ y: Int, _ w: Int, _ h: Int) {
-            art.sprite(x, y, w, h).draw(at: CGPoint(x: x, y: y))
-        }
-        stamp(99, 41, 131, 62)
-        if game.round != 1 {
-            rounded(CGRect(x: 121, y: 55, width: 76, height: 32), 4, color: UIColor(rgb: 0x102f32))
-            text(
-                Tiles.winds[game.round] + "风圈", CGPoint(x: 161, y: 70), size: 24, color: UIColor(rgb: 0xffdf87),
-                bold: true)
-        }
+        let plaque = CGRect(x: 105, y: 45, width: 119, height: 51)
+        gradient(plaque, colors: [0x397772, 0x165654, 0x418786], radius: 9)
+        gradient(plaque.insetBy(dx: 2, dy: 2), colors: [0x0b3239, 0x09252c], radius: 8)
+        text(Tiles.winds[game.round] + "风圈", CGPoint(x: 164, y: 70), size: 24,
+            color: UIColor(rgb: 0xffdf87), bold: true)
         rounded(CGRect(x: 260, y: 44, width: 100, height: 41), 10, color: UIColor.black.withAlphaComponent(0.25))
-        stamp(257, 43, 32, 43)
+        drawBack(in: CGRect(x: 262, y: 48, width: 22, height: 32))
         text(String(game.wall.count), CGPoint(x: 322, y: 65), size: 26)
-        stamp(1073, 18, 84, 84)
-        stamp(1173, 18, 84, 84)
-        if muted {
-            let slash = UIBezierPath()
-            slash.move(to: CGPoint(x: 1092, y: 83))
-            slash.addLine(to: CGPoint(x: 1138, y: 37))
-            slash.lineCapStyle = .round
-            for (width, color) in [(9, 0xffefb9), (6, 0xae2208)] {
-                slash.lineWidth = CGFloat(width)
-                UIColor(rgb: color).setStroke()
-                slash.stroke()
-            }
-        }
-        // Portraits and their nameplates have different anchors on each side.
-        stamp(0, 645, 81, 96)
-        stamp(98, 669, 59, 33)
-        stamp(1133, 266, 64, 90)
-        stamp(1133, 357, 74, 32)
-        stamp(547, 10, 86, 99)
-        stamp(662, 18, 57, 34)
-        stamp(49, 268, 81, 88)
-        stamp(62, 358, 60, 31)
-        let coins = [(85, 705, 136), (1135, 393, 136), (659, 56, 137), (-3, 393, 136)]
-        let flowers = [(958, 658), (1146, 221), (883, 21), (33, 221)]
-        let badges = [(242, 661), (1199, 303), (808, 50), (4, 306)]
+        drawControl(muted ? "speaker.slash.fill" : "speaker.wave.2.fill", x: 1075)
+        drawControl("rectangle.portrait.and.arrow.right", x: 1175)
+
+        let portraits = [(0, 645, 81, 96), (1133, 272, 72, 84), (547, 10, 86, 99), (49, 272, 81, 84)]
+        let centers = [(44, 665), (1179, 313), (590, 58), (91, 313)]
+        let names = [(127, 658), (1173, 373), (690, 35), (92, 374)]
+        let coins = [(85, 678, 136), (1135, 393, 136), (659, 56, 137), (-3, 393, 136)]
+        let flowers = [(958, 658), (1146, 209), (883, 21), (33, 209)]
+        let badges = [(242, 661), (1212, 303), (808, 50), (0, 306)]
         for (seat, player) in game.players.enumerated() {
+            let (px, py, pw, ph) = portraits[seat]
+            let (cx, cy) = centers[seat]
+            let rim = CGRect(x: cx - 43, y: cy - 43, width: 86, height: 86)
+            gradient(rim, colors: [0xb4dbcc, 0x366862, 0x80b7ab], radius: 43)
+            let ctx = UIGraphicsGetCurrentContext()!
+            ctx.saveGState()
+            UIBezierPath(ovalIn: rim.insetBy(dx: 2, dy: 2)).addClip()
+            UIColor(rgb: 0x133b40).setFill()
+            ctx.fill(rim)
+            art.sprite(px, py, pw, ph).draw(at: CGPoint(x: cx - pw / 2, y: cy - ph / 2))
+            ctx.restoreGState()
+            let (nx, ny) = names[seat]
+            text(Player.names[seat], CGPoint(x: nx, y: ny), size: 23)
             let (x, y, w) = coins[seat]
             rounded(CGRect(x: x, y: y, width: w, height: 34), 10, color: UIColor.black.withAlphaComponent(0.32))
-            stamp(max(x, 0), y, 39, 34)
+            let coin = CGRect(x: x + 6, y: y + 2, width: 30, height: 30)
+            gradient(coin, colors: [0xfff792, 0xf5ab0f, 0xbc5700], radius: 15)
+            gradient(coin.insetBy(dx: 3, dy: 3), colors: [0xd86206, 0xffc432], radius: 12)
+            text("¥", CGPoint(x: coin.midX, y: coin.midY), size: 21, color: UIColor(rgb: 0xffffbc), bold: true)
             text(String(player.score), CGPoint(x: x + 84, y: y + 17), size: abs(player.score) < 1_000_000 ? 25 : 22)
             let (fx, fy) = flowers[seat]
-            stamp(fx, fy + 3, 64, 51)
-            let center = CGPoint(x: fx + 81, y: fy + 38)
-            text(String(player.flowers.count), center, size: 25, color: UIColor(rgb: 0xffde36), stroke: 19)
-            text(String(player.flowers.count), center, size: 25, color: UIColor(rgb: 0xffde36))
+            let flower = CGRect(x: fx + 5, y: fy + 6, width: 31, height: 43)
+            rounded(flower.insetBy(dx: -2, dy: -2), 5, color: UIColor(rgb: 0x122725))
+            gradient(flower, colors: [0xffffff, 0xe4e4dc], radius: 3)
+            text("花", CGPoint(x: flower.midX, y: flower.midY), size: 22, color: TileArt.red, bold: true)
+            let count = "× \(player.flowers.count)"
+            let center = CGPoint(x: fx + 68, y: fy + 36)
+            text(count, center, size: 25, color: UIColor(rgb: 0xffdf53), bold: true, stroke: 12)
+            text(count, center, size: 25, color: UIColor(rgb: 0xffdf53), bold: true)
             if game.dealer == seat {
                 let (bx, by) = badges[seat]
-                let ctx = UIGraphicsGetCurrentContext()!
-                ctx.saveGState()
-                UIBezierPath(roundedRect: CGRect(x: bx + 3, y: by + 4, width: 41, height: 41), cornerRadius: 10)
-                    .addClip()
-                art.sprite(242, 661, 48, 48).draw(at: CGPoint(x: bx, y: by))
-                ctx.restoreGState()
+                let rect = CGRect(x: bx + 4, y: by + 4, width: 40, height: 40)
+                gradient(rect, colors: [0xfffac1, 0xffce31, 0xba5800], radius: 9)
+                gradient(rect.insetBy(dx: 3, dy: 3), colors: [0x844308, 0xcd6805], radius: 7)
+                text("庄", CGPoint(x: rect.midX, y: rect.midY), size: 26, color: UIColor(rgb: 0xfff0aa), bold: true)
             }
         }
     }
 
+    private func drawControl(_ symbol: String, x: Int) {
+        let rect = CGRect(x: x, y: 20, width: 80, height: 80)
+        gradient(rect, colors: [0xe1ede2, 0x476162, 0xabc4bb], radius: 40)
+        rounded(rect.insetBy(dx: 2, dy: 2), 38, color: UIColor(rgb: 0x14282c))
+        gradient(rect.insetBy(dx: 6, dy: 6), colors: [0xfffaca, 0xffce43, 0xf3960d], radius: 34)
+        let config = UIImage.SymbolConfiguration(pointSize: 34, weight: .bold)
+        guard let icon = UIImage(systemName: symbol, withConfiguration: config) else { return }
+        let p = CGPoint(x: rect.midX - icon.size.width / 2, y: rect.midY - icon.size.height / 2)
+        icon.withTintColor(UIColor(rgb: 0x7c4206), renderingMode: .alwaysOriginal).draw(at: p)
+    }
+
     private func drawCompass() {
-        // The original compass faces east at the bottom. Rotate its lit sector and
-        // keep each seat wind attached to the dealer rather than the active player.
-        guard game.turn != 0 || game.dealer != 0 else { return }
         let ctx = UIGraphicsGetCurrentContext()!
         ctx.saveGState()
         ctx.translateBy(x: 640, y: 422)
-        ctx.rotate(by: -CGFloat(game.turn) * .pi / 2)
-        UIBezierPath(roundedRect: CGRect(x: -65, y: -65, width: 130, height: 130), cornerRadius: 35).addClip()
-        art.sprite(575, 357, 130, 130).draw(at: CGPoint(x: -65, y: -65))
-        if game.turn != game.dealer {
-            for relative in 0..<4 {
-                let wind = (game.turn + relative - game.dealer + 4) % 4
-                let lit = relative == 0
-                let bg = [0x1bbec4, 0x0a4f51, 0x105456, 0x0a5051][relative]
-                rounded(CGRect(x: -16, y: 29, width: 32, height: 31), 4, color: UIColor(rgb: bg))
-                text(
-                    wind == 0 ? "東" : Tiles.winds[wind], CGPoint(x: 0, y: 44), size: 27,
-                    color: UIColor(rgb: lit ? 0x062d32 : 0xe0d49a), bold: true)
-                ctx.rotate(by: -.pi / 2)
-            }
+        for sign: CGFloat in [-1, 1] {
+            ctx.saveGState()
+            ctx.scaleBy(x: sign, y: 1)
+            ctx.setStrokeColor(UIColor(rgb: 0x12474b, alpha: 0.16).cgColor)
+            ctx.setLineWidth(7)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.move(to: CGPoint(x: 14, y: -126))
+            ctx.addLine(to: CGPoint(x: 73, y: -126))
+            ctx.addArc(center: .zero, radius: 162, startAngle: -0.82, endAngle: 0.82, clockwise: false)
+            ctx.addLine(to: CGPoint(x: 73, y: 126))
+            ctx.addLine(to: CGPoint(x: 14, y: 126))
+            ctx.strokePath()
+            ctx.restoreGState()
         }
+        text("大众麻将", CGPoint(x: 0, y: -82), size: 28, color: UIColor(rgb: 0x95d7c6), bold: true)
+        let rim = CGRect(x: -65, y: -65, width: 130, height: 130)
+        rounded(rim, 34, color: UIColor(rgb: 0x07393b))
+        gradient(rim.insetBy(dx: 3, dy: 3), colors: [0x136869, 0x0b4748], radius: 31)
+        for seat in 0..<4 {
+            let wind = (seat - game.dealer + 4) % 4
+            let lit = game.turn == seat
+            ctx.saveGState()
+            UIBezierPath(roundedRect: rim.insetBy(dx: 3, dy: 3), cornerRadius: 31).addClip()
+            ctx.move(to: .zero)
+            ctx.addLine(to: CGPoint(x: -65, y: 65))
+            ctx.addLine(to: CGPoint(x: 65, y: 65))
+            ctx.closePath()
+            ctx.setLineWidth(2)
+            ctx.setStrokeColor(UIColor(rgb: 0x07393b).cgColor)
+            ctx.setFillColor(UIColor(rgb: 0x41dcd5).cgColor)
+            ctx.drawPath(using: lit ? .fillStroke : .stroke)
+            ctx.restoreGState()
+            TileArt.glyph(Array("東南西北")[wind], in: CGRect(x: -13, y: 32, width: 26, height: 26),
+                color: UIColor(rgb: lit ? 0x062d32 : 0xf8e4a3))
+            ctx.rotate(by: -.pi / 2)
+        }
+        rounded(CGRect(x: -27, y: -27, width: 54, height: 54), 13, color: UIColor(rgb: 0x4cb7a7))
+        gradient(CGRect(x: -24, y: -24, width: 48, height: 48), colors: [0x0a3236, 0x1e5550], radius: 10)
         ctx.restoreGState()
+    }
+
+    private func drawBack(in rect: CGRect) {
+        gradient(rect, colors: [0xeaebd8, 0x918e78], radius: 3)
+        let back = rect.insetBy(dx: 0.4, dy: rect.height * 0.06).offsetBy(dx: 0, dy: rect.height * 0.06)
+        gradient(back, colors: [0x9ec327, 0x638605, 0x365701], radius: 3)
     }
 
     private func drawOpponent(_ seat: Int) {
@@ -110,9 +146,8 @@ final class TableView: UIView {
             var x: CGFloat = 365
             for index in player.hand.indices {
                 if gap && index == player.hand.count - 1 { x += 10 * scale }
-                let start = index == 0 ? 365 : (index == player.hand.count - 1 ? 636 : 455)
-                let rect = CGRect(x: x, y: 160 - 46 * scale, width: 30.5 * scale, height: 46 * scale)
-                art.sprite(start, 114, 30, 46).draw(in: rect)
+                let rect = CGRect(x: x, y: 160 - 46 * scale, width: 29.8 * scale, height: 46 * scale)
+                drawBack(in: rect)
                 x += 30.1 * scale
             }
             for meld in player.melds {
@@ -136,9 +171,10 @@ final class TableView: UIView {
                 for i in player.hand.indices {
                     let last = i == player.hand.count - 1
                     let h: CGFloat = (last ? 58 : 23)
-                    let sourceY = left ? (last ? 517 : 336) : (last ? 472 : 247)
-                    art.sprite(left ? 140 : 1108, sourceY, 24, Int(h))
-                        .draw(in: CGRect(x: left ? 140 : 1108, y: y, width: 24, height: h * scale))
+                    let rect = CGRect(x: left ? 140 : 1108, y: y, width: 24, height: h * scale)
+                    gradient(rect, colors: [0x91b724, 0x405e07], radius: 2)
+                    let face = rect.insetBy(dx: 2.6, dy: 0).offsetBy(dx: left ? -2.6 : 2.6, dy: 0)
+                    gradient(face, colors: [0xfffffa, last ? 0x9faaa3 : 0xd6d9d1], radius: 2)
                     y += (last ? 58 : 22.5) * scale
                 }
             }

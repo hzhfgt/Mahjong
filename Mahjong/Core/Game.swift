@@ -23,6 +23,11 @@ struct Discard: Codable {
     var taken = false
 }
 
+struct TileWait: Equatable {
+    let tile: Tile
+    let remaining: Int
+}
+
 struct Player: Codable {
     static let names = ["小白", "怪叔叔", "阿梅", "阿花"]
     var score: Int
@@ -156,6 +161,40 @@ struct Game: Codable {
 
     var needsInput: Bool {
         phase == .discard && turn == 0 || phase == .response && !choices.isEmpty
+    }
+
+    var readyDiscards: [Tile: [TileWait]] {
+        guard turn == 0, phase == .discard else { return [:] }
+        var options: [Tile: [TileWait]] = [:]
+        var seen = Set<Tile>()
+        for (index, tile) in players[0].hand.enumerated() where seen.insert(tile).inserted {
+            let waits = winningTiles(afterDiscarding: index)
+            if !waits.isEmpty { options[tile] = waits }
+        }
+        return options
+    }
+
+    func winningTiles(afterDiscarding index: Int? = nil) -> [TileWait] {
+        var player = players[0]
+        if let index { player.hand.remove(at: index) }
+        guard phase != .finished, player.hand.count + 3 * player.melds.count == 13,
+            HandEvaluator.distance(player.hand, open: player.melds.count) == 0
+        else { return [] }
+
+        // A proposed discard moves from our hand to the river, so it stays visible.
+        // A claimed discard is already counted in its meld. Never inspect hidden hands or the wall.
+        var visible = HandEvaluator.counts(players[0].hand)
+        for seat in players {
+            for meld in seat.melds {
+                for tile in meld.tiles { visible[tile] += 1 }
+            }
+            for discard in seat.river where !discard.taken { visible[discard.tile] += 1 }
+        }
+        let own = HandEvaluator.counts(player.hand + player.melds.flatMap(\.tiles))
+        return visible.indices.compactMap { tile in
+            guard own[tile] < 4, player.canWin(adding: tile) else { return nil }
+            return TileWait(tile: tile, remaining: max(0, 4 - visible[tile]))
+        }
     }
 
     func nextHand() -> Game {

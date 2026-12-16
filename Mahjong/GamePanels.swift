@@ -23,15 +23,80 @@ extension GameController {
         action: @escaping () -> Void
     ) {
         let rect = CGRect(x: x, y: y, width: 252, height: 70)
-        let image = render(rect.size) { _ in
-            let area = CGRect(origin: .zero, size: rect.size)
+        makeButton(name, rect: rect, image: commandImage(name, size: rect.size, primary: primary), action: action)
+    }
+
+    private func commandImage(_ name: String, size: CGSize, primary: Bool) -> UIImage {
+        render(size) { _ in
+            let area = CGRect(origin: .zero, size: size)
             rounded(area, 8, color: UIColor(rgb: 0x062629))
             gradient(
                 area.insetBy(dx: 2, dy: 2),
                 colors: primary ? [0xffffd5, 0xffc342, 0xeb8604] : [0x478c89, 0x1a605f, 0x0e4a4b], radius: 7)
-            text(name, CGPoint(x: 126, y: 34), size: 28, color: primary ? UIColor(rgb: 0x6e3300) : .white, bold: true)
+            text(name, CGPoint(x: area.midX, y: area.midY - 1), size: area.width > 200 ? 28 : 25,
+                color: primary ? UIColor(rgb: 0x6e3300) : .white, bold: true)
         }
-        makeButton(name, rect: rect, image: image, action: action)
+    }
+
+    func waitDescription(_ waits: [TileWait]) -> String {
+        "听" + waits.map { "\(Tiles.name($0.tile))剩\($0.remaining)张" }.joined(separator: "、")
+    }
+
+    func waitStrip(_ waits: [TileWait]) -> UIView {
+        let size = CGSize(width: 80 + waits.count * 86, height: 68)
+        let image = render(size) { _ in
+            rounded(CGRect(origin: .zero, size: size), 8, color: UIColor(rgb: 0x062a30, alpha: 0.8))
+            text("听", CGPoint(x: 35, y: 34), size: 28, color: UIColor(rgb: 0xffd266), bold: true)
+            for (i, wait) in waits.enumerated() {
+                let x = 68 + i * 86
+                art.piece(wait.tile).draw(in: CGRect(x: x, y: 8, width: 36, height: 52))
+                text("×\(wait.remaining)", CGPoint(x: x + 56, y: 34), size: 22)
+            }
+        }
+        let strip = UIImageView(image: image)
+        strip.center = CGPoint(x: 640, y: 905)
+        strip.isAccessibilityElement = true
+        strip.accessibilityIdentifier = "wait.strip"
+        strip.accessibilityLabel = waitDescription(waits)
+        return strip
+    }
+
+    func waitPreview(discard: Tile, waits: [TileWait], action: @escaping (Bool) -> Void) -> UIView {
+        let width = 306 + 66 * waits.count
+        let y = game.choices.isEmpty ? 357 : 503
+        let panel = UIView(frame: CGRect(x: 640 - width / 2, y: y, width: width, height: 146))
+        let artboard = render(panel.bounds.size) { _ in
+            gradient(panel.bounds, colors: [0xffeaa3, 0xa47c36, 0xd9b667], radius: 8)
+            gradient(panel.bounds.insetBy(dx: 2, dy: 2), colors: [0x125557, 0x082d34], radius: 7)
+            let total = waits.reduce(0) { $0 + $1.remaining }
+            text("听", CGPoint(x: 57, y: 53), size: 40, color: UIColor(rgb: 0xffdb74), bold: true)
+            text("共 \(total) 张", CGPoint(x: 57, y: 100), size: 21)
+            for (i, wait) in waits.enumerated() {
+                let x = 145 + i * 66
+                let left = wait.remaining
+                art.piece(wait.tile).draw(in: CGRect(x: x - 28, y: 14, width: 56, height: 81),
+                    blendMode: .normal, alpha: left > 0 ? 1 : 0.5)
+                text("\(left) 张", CGPoint(x: x, y: 118), size: 23,
+                    color: UIColor(rgb: left > 0 ? 0xffdf87 : 0xacbdb8), bold: true)
+            }
+        }
+        let view = UIImageView(image: artboard)
+        view.isAccessibilityElement = true
+        view.accessibilityIdentifier = "wait.preview"
+        view.accessibilityLabel = waitDescription(waits)
+        panel.addSubview(view)
+        for confirm in [true, false] {
+            let label = confirm ? "打出" + Tiles.name(discard) : "取消"
+            let button = UIButton(type: .custom)
+            button.frame = CGRect(x: width - 172, y: confirm ? 13 : 77, width: 156, height: 56)
+            button.setBackgroundImage(commandImage(label, size: button.bounds.size, primary: confirm), for: .normal)
+            button.accessibilityIdentifier = confirm ? "wait.confirm" : "wait.cancel"
+            button.accessibilityLabel = label
+            button.isExclusiveTouch = true
+            button.addAction(UIAction { _ in action(confirm) }, for: .touchUpInside)
+            panel.addSubview(button)
+        }
+        return panel
     }
 
     func showPause(confirm: Bool = false) {

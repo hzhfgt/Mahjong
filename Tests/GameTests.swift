@@ -29,6 +29,42 @@ final class GameTests: XCTestCase {
         XCTAssertTrue(Bid(seat: 0, choice: .win).beats(Bid(seat: 1, choice: .win), from: 2))
     }
 
+    func testReadyChoicesUseOnlyVisibleCopies() {
+        var game = Game()
+        game.players[0].hand = [0, 1, 2, 9, 10, 11, 18, 19, 20, 27, 27, 4, 5, 7]
+        game.players[1].river = [Discard(tile: 3, taken: true), Discard(tile: 6)]
+        game.players[2].melds = [Meld(kind: .pong, tiles: [3, 3, 3], called: 3)]
+        game.players[3].hand = [3, 6, 6]
+        let expected = [
+            4: [TileWait(tile: 6, remaining: 3)],
+            7: [TileWait(tile: 3, remaining: 1), TileWait(tile: 6, remaining: 3)],
+        ]
+        XCTAssertEqual(game.readyDiscards, expected)
+        game.players[3].hand = []
+        game.wall = [3, 6, 6, 6]
+        XCTAssertEqual(game.readyDiscards, expected)
+        _ = game.discard(13)
+        XCTAssertTrue(game.readyDiscards.isEmpty)
+        XCTAssertEqual(game.winningTiles(), expected[7])
+        game.players[3].river.append(Discard(tile: 3))
+        XCTAssertEqual(game.winningTiles().first, TileWait(tile: 3, remaining: 0))
+    }
+
+    func testWaitsAfterMeldAndSpecialHands() {
+        var game = Game()
+        game.players[0].melds = [Meld(kind: .hiddenKong, tiles: [31, 31, 31, 31], called: 31)]
+        game.players[0].hand = [0, 1, 2, 9, 10, 11, 18, 19, 20, 33, 33]
+        XCTAssertEqual(game.readyDiscards[33], [TileWait(tile: 33, remaining: 2)])
+        game.players[0].melds = []
+        game.players[0].hand = [2, 2, 2, 2, 8, 8, 13, 13, 24, 24, 28, 28, 30, 31]
+        XCTAssertEqual(game.readyDiscards[31], [TileWait(tile: 30, remaining: 3)])
+        let orphans = [0, 8, 9, 17, 18, 26, 27, 28, 29, 30, 31, 32, 33]
+        game.players[0].hand = orphans + [1]
+        XCTAssertEqual(game.readyDiscards[1], orphans.map { TileWait(tile: $0, remaining: 3) })
+        game.players[0].hand = [0, 0, 0, 0, 9, 10, 11, 18, 19, 20, 27, 27, 27, 31]
+        XCTAssertNil(game.readyDiscards[31], "Cannot wait for a fifth copy")
+    }
+
     func testKongsAndRepeatedFlowerReplacements() {
         for (kind, count) in [(Meld.Kind.openKong, 3), (.hiddenKong, 4), (.addedKong, 1)] {
             var game = Game()

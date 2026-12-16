@@ -50,7 +50,6 @@ final class Artwork {
     static let shared = Artwork()
     private let atlas = UIImage(named: "TableAtlas.jpg")!.cgImage!
     private var sprites: [NSValue: UIImage] = [:]
-    private var faces: [Tile: UIImage] = [:]
     private var tiles: [Int: UIImage] = [:]
 
     // The supplied 1280 x 960 artwork is used as a sprite atlas, never a board state.
@@ -79,7 +78,7 @@ final class Artwork {
         let rows = [0, 110, 220, 325, 450, 580, 700, 854, 960]
         let bitmap = CGContext(
             data: nil, width: 1280, height: 960, bitsPerComponent: 8, bytesPerRow: 5120,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         let pixels = bitmap.data!.assumingMemoryBound(to: UInt8.self)
         var seed: UInt32 = 7
         for y in 0..<960 {
@@ -91,6 +90,7 @@ final class Artwork {
                 let a = u % 128
                 seed = 1_664_525 &* seed &+ 1_013_904_223
                 let noise = Int(seed >> 30) - 1
+                pixels[5120 * y + x * 4 + 3] = 255
                 for channel in 0..<3 {
                     let shift = 16 - 8 * channel
                     func component(_ row: Int) -> Int {
@@ -103,188 +103,41 @@ final class Artwork {
                 }
             }
         }
-        return render(CGSize(width: 1280, height: 960), scale: 1) { context in
-            UIImage(cgImage: bitmap.makeImage()!).draw(at: .zero)
-            let relief = sprite(400, 265, 480, 340)
-            for inset in stride(from: 0, to: 20, by: 2) {
-                context.saveGState()
-                context.clip(
-                    to: CGRect(x: 400 + inset, y: 265 + inset, width: 480 - 2 * inset, height: 340 - 2 * inset))
-                relief.draw(at: CGPoint(x: 400, y: 265), blendMode: .normal, alpha: 1 / CGFloat(10 - inset / 2))
-                context.restoreGState()
-            }
-        }
+        return UIImage(cgImage: bitmap.makeImage()!)
     }()
 
-    // Normalize a printed design against the local ivory level before stamping it on
-    // other faces. The hand's original ivory darkens towards the bottom bevel.
-    private func printMask(_ x: Int, _ y: Int, _ w: Int, _ h: Int) -> UIImage {
-        let context = CGContext(
-            data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        context.draw(sprite(x, y, w, h).cgImage!, in: CGRect(x: 0, y: 0, width: w, height: h))
-        let p = context.data!.assumingMemoryBound(to: UInt8.self)
-        for row in 0..<h {
-            let ivory = max(178, 233 - max(0, y + row - 793))
-            for col in 0..<w {
-                let k = (row * w + col) * 4
-                for c in 0...2 { p[k + c] = UInt8(min(255, Int(p[k + c]) * 255 / (ivory - 6))) }
-            }
-        }
-        return UIImage(cgImage: context.makeImage()!)
-    }
-
-    private let handOrigins: [Tile: Int] = [
-        2: 40, 4: 125, 5: 210, 7: 295, 8: 380, 9: 465, 11: 550, 12: 635,
-        16: 720, 20: 805, 21: 890, 23: 975, 25: 1060, 14: 1155,
-    ]
-
-    private func design(_ tile: Tile) -> UIImage {
-        if let image = faces[tile] { return image }
-        let image = render(CGSize(width: 85, height: 100)) { ctx in
-            UIColor.white.setFill()
-            ctx.fill(CGRect(x: 0, y: 0, width: 85, height: 100))
-            if let x = handOrigins[tile] {
-                printMask(x + 6, 767, 73, 83).draw(at: CGPoint(x: 6, y: 8))
-                return
-            }
-            let prints: [Tile: (Int, Int, Bool)] = [
-                0: (543, 610, false), 3: (678, 93, true), 18: (723, 610, false),
-                27: (363, 610, false), 28: (663, 610, false), 29: (423, 610, false),
-                30: (483, 610, false), 31: (303, 610, false), 32: (710, 173, true), 33: (650, 173, true),
-            ]
-            if let (x, y, flip) = prints[tile] {
-                if flip {
-                    ctx.translateBy(x: 85, y: 100)
-                    ctx.rotate(by: .pi)
-                }
-                printMask(x + 5, y + 6, 50, 60).draw(in: CGRect(x: 7, y: 9, width: 71, height: 83))
-            } else if tile < 9 {
-                printMask(54, 799, 57, 49).draw(at: CGPoint(x: 14, y: 40))
-                drawNumeral(tile == 1, in: ctx)
-            } else if tile < 18 {
-                bamboo(tile - 8)
-            } else {
-                circles(tile - 17)
-            }
-        }
-        faces[tile] = image
-        return image
-    }
-
-    private func drawNumeral(_ two: Bool, in ctx: CGContext) {
-        func brush(_ points: [(CGFloat, CGFloat)]) {
-            ctx.beginPath()
-            for (index, point) in points.enumerated() {
-                let p = CGPoint(x: point.0, y: point.1)
-                if index == 0 { ctx.move(to: p) } else { ctx.addLine(to: p) }
-            }
-            ctx.closePath()
-            ctx.fillPath()
-        }
-        UIColor(rgb: 0x101010).setFill()
-        if two {
-            brush([(29, 21), (38, 20), (51, 16), (56, 18), (57, 21), (49, 22), (34, 25)])
-            brush([(20, 34), (29, 34), (58, 29), (64, 31), (66, 35), (52, 34), (35, 36), (26, 39)])
-        } else {
-            brush([(22, 29), (33, 27), (56, 20), (63, 21), (65, 24), (52, 25), (27, 33)])
-            brush([
-                (34, 15), (38, 14), (42, 17), (40, 30), (41, 34), (48, 35), (55, 33), (58, 28),
-                (62, 36), (57, 39), (42, 39), (36, 36), (36, 19),
-            ])
-        }
-    }
-
-    private func bamboo(_ rank: Int) {
-        let stick = printMask(658, 773, 15, 36)
-        let red = printMask(178, 210, 9, 16)
-        func mark(_ x: Int, _ y: Int, special: Bool = false) {
-            let tall = rank == 2
-            let height = tall ? 34 : 23
-            (special ? red : stick).draw(in: CGRect(x: x - 7, y: y - height / 2, width: 14, height: height))
-        }
-        switch rank {
-        case 2:
-            mark(43, 32)
-            mark(43, 69)
-        case 5:
-            for y in [23, 76] {
-                mark(24, y)
-                mark(61, y)
-            }
-            mark(43, 50, special: true)
-        case 7:
-            mark(43, 25, special: true)
-            for y in [50, 75] { for x in [23, 43, 63] { mark(x, y) } }
-        default:
-            for y in [25, 50, 75] { for x in [23, 43, 63] { mark(x, y, special: x == 43) } }
-        }
-    }
-
-    private func circles(_ rank: Int) {
-        let marks = [printMask(906, 772, 25, 25), printMask(835, 795, 26, 26), printMask(933, 772, 26, 25)]
-        func dot(_ index: Int, _ x: Int, _ y: Int, _ d: Int = 24) {
-            let rect = CGRect(x: x - d / 2, y: y - d / 2, width: d, height: d)
-            let ctx = UIGraphicsGetCurrentContext()!
-            ctx.saveGState()
-            UIBezierPath(ovalIn: rect).addClip()
-            marks[index].draw(in: rect)
-            ctx.restoreGState()
-        }
-        switch rank {
-        case 2:
-            dot(0, 43, 31, 32)
-            dot(0, 43, 69, 32)
-        case 5:
-            dot(0, 24, 24)
-            dot(2, 61, 24)
-            dot(1, 43, 50)
-            dot(2, 24, 76)
-            dot(0, 61, 76)
-        case 7:
-            dot(1, 23, 18, 19)
-            dot(1, 43, 28, 19)
-            dot(1, 63, 38, 19)
-            for y in [57, 78] {
-                dot(0, 31, y, 21)
-                dot(0, 54, y, 21)
-            }
-        default:
-            for y in [25, 50, 75] {
-                dot(0, 21, y, 21)
-                dot(1, 43, y, 21)
-                dot(2, 65, y, 21)
-            }
-        }
+    lazy var readyTag = render(CGSize(width: 39, height: 31)) { _ in
+        let box = CGRect(x: 0, y: 0, width: 39, height: 31)
+        rounded(box, 6, color: UIColor(rgb: 0x754214))
+        gradient(box.insetBy(dx: 1, dy: 1), colors: [0xffedac, 0xffbd36], radius: 5)
+        text("听", CGPoint(x: 19.5, y: 15), size: 22, color: UIColor(rgb: 0x643002), bold: true)
     }
 
     func piece(_ tile: Tile, facing seat: Int = 0, standing: Bool = false) -> UIImage {
         let key = tile + (standing ? 4 : seat) * 34
         if let image = tiles[key] { return image }
         let side = seat % 2 == 1
-        let size =
-            standing
-            ? CGSize(width: 85, height: 117) : (side ? CGSize(width: 75, height: 65) : CGSize(width: 60, height: 87))
-        let image = render(size) { ctx in
-            let rect = CGRect(origin: .zero, size: size)
-            UIBezierPath(roundedRect: rect, cornerRadius: standing ? 9 : 6).addClip()
-            if standing, let x = handOrigins[tile] {
-                sprite(x, 743, 85, 117).draw(in: rect)
-                return
-            }
-            let blank = standing ? sprite(40, 743, 85, 117) : sprite(303, 610, 60, 87)
-            let edge: CGFloat = standing ? 10 : 6
-            blank.draw(in: rect)
-            // Replace the printing area with the clean vertical strip while retaining both edges.
-            let strip = standing ? sprite(50, 743, 2, 117) : sprite(309, 610, 2, 87)
-            strip.draw(in: rect.insetBy(dx: edge - 1, dy: 0))
-            ctx.translateBy(x: size.width / 2, y: standing ? 66 : (side ? 27 : 36))
+        let size = standing ? CGSize(width: 85, height: 117)
+            : (side ? CGSize(width: 75, height: 65) : CGSize(width: 60, height: 87))
+        let image = render(size, scale: 3) { ctx in
+            let rect = CGRect(origin: .zero, size: size).insetBy(dx: 0.45, dy: 0.3)
+            let r: CGFloat = standing ? 8 : 5
+            let face = standing ? rect.insetBy(dx: 0, dy: 8).offsetBy(dx: 0, dy: 8)
+                : CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: side ? 52 : 73)
+            let bevel = standing ? rect.offsetBy(dx: 0, dy: 6) : rect.insetBy(dx: 0, dy: 3.5).offsetBy(dx: 0, dy: -3.5)
+            gradient(rect, colors: [0x4a7120, 0x88b620, 0x35560b], radius: r)
+            UIBezierPath(roundedRect: rect, cornerRadius: r).addClip()
+            gradient(bevel, colors: [0xa5ad96, 0xe5e6d8, 0x989988], radius: r)
+            gradient(face, colors: [0xdadbd5, 0xa2a59d, 0x777d76], radius: r)
+            let paper = face.insetBy(dx: 1.2, dy: 1.35)
+            gradient(paper, colors: standing ? [0xfffffc, 0xf7f8f3, 0xd4d6d4] : [0xfffffc, 0xf2f2ed], radius: r - 1)
+
+            // The print is laid out once in an 85 x 100 space, then inked directly at target resolution.
+            ctx.translateBy(x: face.midX, y: face.midY)
             ctx.rotate(by: -CGFloat(seat) * .pi / 2)
-            let width: CGFloat = standing ? 85 : 60
-            let height: CGFloat = standing ? 100 : 72
-            design(tile).draw(
-                in: CGRect(x: -width / 2, y: -height / 2, width: width, height: height),
-                blendMode: .multiply, alpha: 1)
+            ctx.scaleBy(x: (side ? face.height : face.width) / 85, y: (side ? face.width : face.height) / 100)
+            ctx.translateBy(x: -42.5, y: -50)
+            TileArt.draw(tile, in: ctx)
         }
         tiles[key] = image
         return image
