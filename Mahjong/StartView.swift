@@ -65,7 +65,7 @@ final class StartView: UIView {
             let button = UIButton(type: .custom)
             button.frame = CGRect(x: 166 + index * 496, y: 200, width: 452, height: 368)
             button.accessibilityLabel = option.name
-            let detail = option == .standard ? "四组一对、七对、十三幺" : "翻一张定癞子，另三张可代任意牌"
+            let detail = option == .standard ? "四组一对、七对、十三幺" : "不吃牌，碰和明杠不能用癞子"
             button.accessibilityHint = detail
             button.isExclusiveTouch = true
             button.addAction(UIAction { [weak self] _ in

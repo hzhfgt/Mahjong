@@ -27,6 +27,7 @@ final class Sounds {
 
     private var players: [Effect: AVAudioPlayer] = [:]
     private var voice: AVAudioPlayer?
+    private var winVoice: AVAudioPlayer?
 
     init() {
         try? AVAudioSession.sharedInstance().setCategory(.ambient)
@@ -40,22 +41,33 @@ final class Sounds {
     }
 
     func announce(_ tile: Tile, seat: Int) {
-        guard !muted else { return }
+        voice = playVoice(String(format: "call%d-%02d", seat, tile), delay: 0.05)
+    }
+
+    func announceWin(seat: Int) {
+        // Let the discard finish even when the winner taps immediately.
+        let remaining = voice.flatMap { $0.isPlaying ? $0.duration - $0.currentTime : nil } ?? 0
+        winVoice = playVoice("win\(seat)", delay: max(0.36, remaining + 0.08))
+    }
+
+    private func playVoice(_ name: String, delay: TimeInterval) -> AVAudioPlayer? {
+        guard !muted else { return nil }
         // Each seat has its own offline Mandarin voice, even on devices without Chinese system voices.
-        let name = String(format: "call%d-%02d", seat, tile)
         guard let url = Bundle.main.url(forResource: name, withExtension: "m4a"),
             let player = try? AVAudioPlayer(contentsOf: url)
         else {
-            assertionFailure("Missing tile call: \(name)")
-            return
+            assertionFailure("Missing voice: \(name)")
+            return nil
         }
-        voice = player
-        player.play(atTime: player.deviceCurrentTime + 0.05)
+        player.play(atTime: player.deviceCurrentTime + delay)
+        return player
     }
 
     func stopVoice() {
         voice?.stop()
         voice = nil
+        winVoice?.stop()
+        winVoice = nil
     }
 
     // A pair of short, inharmonic transients gives a tile its click without an audio asset.

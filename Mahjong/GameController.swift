@@ -21,7 +21,7 @@ final class GameController: UIViewController {
     let sounds = Sounds()
     var game: Game! =
         UserDefaults.standard.data(forKey: saveKey)
-        .flatMap { try? JSONDecoder().decode(Game.self, from: $0) }
+        .flatMap { try? Game(restoring: $0) }
     var paused = false
     private var active = false
     private var timer: Timer?
@@ -332,6 +332,9 @@ final class GameController: UIViewController {
             }
         case .finished:
             sounds.play(game.result?.winner == nil ? .select : .win)
+            if game.mode == .pingdingLaizi, let winner = game.result?.winner {
+                sounds.announceWin(seat: winner)
+            }
         }
     }
 }

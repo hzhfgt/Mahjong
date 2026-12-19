@@ -238,16 +238,12 @@ final class Opponent {
             if level == .beginner {
                 let after = HandEvaluator.distance(candidate.hand, open: candidate.melds.count, wildcard: wildcard)
                 // Beginners tend to keep the hand closed until a familiar call or a ready hand.
-                if !meld.isKong && after > 0 && meld.represented == nil {
+                if !meld.isKong && after > 0 {
                     let likesPong = style == .aggressive && meld.kind == .pong
                     let likesChow = style == .technical && meld.kind == .chow && after == 1
                     if !likesPong && !likesChow { continue }
                 }
-                // Treat a wildcard as the missing tile in the first useful group,
-                // without pricing the loss of flexible draws in the next turns.
-                let fillsGap = meld.represented != nil && after > 0 &&
-                    (meld.kind == .pong || (style == .technical && meld.kind == .chow))
-                score = -100 * Double(after) + (meld.isKong ? 2 : fillsGap ? 1 : 0)
+                score = -100 * Double(after) + (meld.isKong ? 2 : 0)
             } else if meld.isKong {
                 var kong = plan(candidate.hand)
                 evaluate(&kong)
@@ -259,22 +255,15 @@ final class Opponent {
             } else {
                 let after = bestPlan(candidate.hand, forecast: false)
                 let cost = style == .aggressive ? 5.0 : style == .cautious ? 17.0 : 11.0
-                var bonus = 0.0
                 if level == .intermediate {
-                    // At equal distance, trade a wildcard for a set only if enough draws survive.
-                    guard after.distance <= pass.distance else { continue }
+                    guard after.distance < pass.distance else { continue }
                     let retained = Double(after.outs) / Double(max(1, pass.outs))
-                    if after.distance == pass.distance {
-                        guard pass.distance > 0, meld.represented != nil,
-                            retained >= 0.55 * style.caution else { continue }
-                        bonus = 24
-                    }
                     // Prefer flexibility over opening early for a narrow path.
                     if wallCount > 28 && after.distance > 0 && retained < 0.60 * style.caution { continue }
                     if wallCount > 40 && after.distance == 0 && after.outs <= 4 &&
                         Double(pass.outs) * style.caution > 3 * Double(after.outs) { continue }
                 }
-                score = after.score - cost + bonus
+                score = after.score - cost
             }
             if score > threshold {
                 threshold = score

@@ -48,21 +48,17 @@ struct Player: Codable {
 
     func claims(for tile: Tile, canChow: Bool, last: Bool, wildcard: Tile? = nil) -> [Choice] {
         var options: [Choice] = canWin(adding: tile, wildcard: wildcard) ? [.win] : []
-        guard !last else { return options }
+        // A discarded wildcard can complete a win, but never an exposed meld.
+        guard !last, tile != wildcard else { return options }
         let available = HandEvaluator.counts(hand + [tile])
-        let targets = tile == wildcard ? Array(0..<34) : [tile]
-        for target in targets {
-            for kind in [Meld.Kind.openKong, .pong] {
-                let faces = Array(repeating: target, count: kind == .openKong ? 4 : 3)
-                options += meldChoices(kind, faces, available, wildcard, claiming: tile)
-            }
+        for kind in [Meld.Kind.openKong, .pong] {
+            let faces = Array(repeating: tile, count: kind == .openKong ? 4 : 3)
+            options += meldChoices(kind, faces, available, nil, claiming: tile)
         }
-        if canChow && (tile < 27 || tile == wildcard) {
-            for start in 0..<27 where start % 9 <= 6 {
-                let sequence = start...(start + 2)
-                if tile == wildcard || sequence.contains(tile) {
-                    options += meldChoices(.chow, Array(sequence), available, wildcard, claiming: tile)
-                }
+        if wildcard == nil && canChow && tile < 27 {
+            let suit = tile / 9 * 9
+            for start in max(suit, tile - 2)...min(suit + 6, tile) {
+                options += meldChoices(.chow, Array(start...start + 2), available, nil, claiming: tile)
             }
         }
         return options
@@ -228,6 +224,14 @@ struct Game: Codable {
         _ = draw(for: dealer)
     }
 
+    init(restoring data: Data) throws {
+        self = try JSONDecoder().decode(Game.self, from: data)
+        // Older saves can contain pending chows or wildcard bids for either side.
+        if mode == .pingdingLaizi, phase == .response, let tile = players[turn].river.last?.tile {
+            collectClaims(for: tile)
+        }
+    }
+
     var needsInput: Bool {
         phase == .discard && turn == 0 || phase == .response && !choices.isEmpty
     }
@@ -322,6 +326,11 @@ struct Game: Codable {
         players[turn].river.append(Discard(tile: tile, fromDraw: fromDraw))
         hasDrawn = false
         phase = .response
+        collectClaims(for: tile)
+        return .discarded(turn, tile)
+    }
+
+    private mutating func collectClaims(for tile: Tile) {
         choices = []
         botBid = nil
         for offset in 1...3 {
@@ -338,7 +347,6 @@ struct Game: Codable {
             let source = turn
             choices.removeAll { !Bid(seat: 0, choice: $0).beats(botBid, from: source) }
         }
-        return .discarded(turn, tile)
     }
 
     mutating func choose(_ choice: Choice?) -> Event? {

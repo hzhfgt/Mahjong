@@ -1,7 +1,7 @@
 import XCTest
 
 final class TableTests: XCTestCase {
-    private func launchTable(hand: [Int], wildcard: Int? = nil) throws -> XCUIApplication {
+    private func launchTable(hand: [Int], wildcard: Int? = nil, responding: Bool = false) throws -> XCUIApplication {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .landscapeRight
         let app = XCUIApplication()
@@ -18,8 +18,9 @@ final class TableTests: XCTestCase {
                 "melds": [], "flowers": [34 + seat], "river": river])
         }
         var game: [String: Any] = [
-            "players": players, "wall": wall + Array(38..<42), "round": 1, "dealer": 0, "turn": 0,
-            "phase": "discard", "hasDrawn": true, "choices": [],
+            "players": players, "wall": wall + Array(38..<42), "round": 1, "dealer": 0,
+            "turn": responding ? 3 : 0, "phase": responding ? "response" : "discard",
+            "hasDrawn": !responding, "choices": [],
         ]
         game["wildcard"] = wildcard
         // Override the saved game in the launch argument domain, without test hooks in the app.
@@ -27,7 +28,7 @@ final class TableTests: XCTestCase {
         app.launchArguments = ["-local.table.v1", "<" + data.map { String(format: "%02x", $0) }.joined() + ">"]
         app.launch()
         app.buttons["继续上局"].tap()
-        XCTAssertTrue(app.buttons["tile.13"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["tile.\(hand.count - 1)"].waitForExistence(timeout: 8))
         return app
     }
 
@@ -84,6 +85,17 @@ final class TableTests: XCTestCase {
         buttons["开始游戏"].tap()
         XCTAssertTrue(buttons["tile.13"].exists)
         XCTAssertFalse(indicator.exists)
+    }
+
+    func testPingdingCanWinButNotChowOnUpstreamDiscard() throws {
+        // Seat 3 discarded 17. One matching tile and two wildcards cannot claim a pong or kong.
+        let app = try launchTable(hand: [0, 1, 2, 9, 10, 11, 15, 16, 17, 18, 19, 32, 32],
+            wildcard: 32, responding: true)
+        XCTAssertFalse(app.buttons["吃"].exists)
+        XCTAssertFalse(app.buttons["碰"].exists)
+        XCTAssertFalse(app.buttons["杠"].exists)
+        app.buttons["胡"].tap()
+        XCTAssertTrue(app.buttons["下一局"].waitForExistence(timeout: 3))
     }
 
     func testWildcardWaitsFitTable() throws {
