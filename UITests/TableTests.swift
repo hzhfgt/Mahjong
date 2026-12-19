@@ -1,7 +1,8 @@
 import XCTest
 
 final class TableTests: XCTestCase {
-    private func launchTable(hand: [Int], wildcard: Int? = nil, responding: Bool = false) throws -> XCUIApplication {
+    private func launchTable(hand: [Int], wildcard: Int? = nil, responding: Bool = false,
+                             choices: [[String: Any]] = []) throws -> XCUIApplication {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .landscapeRight
         let app = XCUIApplication()
@@ -20,7 +21,7 @@ final class TableTests: XCTestCase {
         var game: [String: Any] = [
             "players": players, "wall": wall + Array(38..<42), "round": 1, "dealer": 0,
             "turn": responding ? 3 : 0, "phase": responding ? "response" : "discard",
-            "hasDrawn": !responding, "choices": [],
+            "hasDrawn": !responding, "choices": choices,
         ]
         game["wildcard"] = wildcard
         // Override the saved game in the launch argument domain, without test hooks in the app.
@@ -43,6 +44,12 @@ final class TableTests: XCTestCase {
         XCTAssertFalse(buttons["pause"].exists)
         wild.tap()
         buttons["高手"].tap()
+        buttons["玩法规则"].tap()
+        let rules = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        rules.name = "Pingding rules"
+        rules.lifetime = .keepAlways
+        add(rules)
+        buttons["返回"].tap()
         XCTAssertTrue(buttons["高手"].isSelected)
         XCTAssertTrue(wild.isSelected)
         XCTAssertFalse(buttons["标准规则"].isSelected)
@@ -63,6 +70,8 @@ final class TableTests: XCTestCase {
         XCTAssertEqual(indicator.label, before)
         XCTAssertEqual((0..<14).map { buttons["tile.\($0)"].label }, hand)
         buttons["pause"].tap()
+        buttons["玩法规则"].tap()
+        buttons["返回"].tap()
         XCTAssertTrue(buttons["高手"].isSelected)
         buttons["初级"].tap()
         XCTAssertTrue(buttons["初级"].isSelected)
@@ -102,17 +111,97 @@ final class TableTests: XCTestCase {
         let app = try launchTable(hand: [0, 1, 2, 9, 10, 11, 18, 19, 20, 27, 27, 27, 32, 7], wildcard: 32)
         XCTAssertEqual(app.images["wildcard"].label, "本局癞子：发")
         XCTAssertEqual(app.buttons["tile.12"].label, "发，癞子")
+        XCTAssertLessThan(app.buttons["tile.12"].frame.minX, app.buttons["tile.0"].frame.minX)
         app.buttons["tile.13"].tap()
         let preview = app.images["wait.preview"]
+        XCTAssertTrue(preview.label.contains("听任意牌"))
+        let summary = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        summary.name = "Universal wait"
+        summary.lifetime = .keepAlways
+        add(summary)
+        app.buttons["展开听牌"].tap()
         XCTAssertEqual(preview.label.components(separatedBy: "、").count, 34)
         XCTAssertTrue(preview.label.contains("发剩2张"))
         XCTAssertTrue(app.frame.contains(preview.frame))
+        app.buttons["收起听牌"].tap()
+        XCTAssertTrue(preview.label.contains("听任意牌"))
+        app.buttons["展开听牌"].tap()
         let snapshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         snapshot.name = "Wildcard waits"
         snapshot.lifetime = .keepAlways
         add(snapshot)
         app.buttons["wait.confirm"].tap()
         XCTAssertTrue(app.frame.contains(app.images["wait.strip"].frame))
+        XCTAssertTrue(app.images["wait.strip"].label.contains("听任意牌"))
+    }
+
+    func testWildcardDiscardProtection() throws {
+        let app = try launchTable(hand: [0, 1, 3, 5, 7, 9, 11, 13, 15, 19, 21, 23, 25, 32], wildcard: 32)
+        let wild = app.buttons["tile.13"]
+        XCTAssertLessThan(wild.frame.minX, app.buttons["tile.0"].frame.minX)
+        wild.swipeUp()
+        XCTAssertEqual(app.buttons["wait.confirm"].label, "打出癞子")
+        app.buttons["wait.cancel"].tap()
+        XCTAssertTrue(wild.exists)
+        wild.tap()
+        app.buttons["wait.confirm"].tap()
+        XCTAssertFalse(wild.exists)
+    }
+
+    func testKongTargetAndManualReopen() throws {
+        let kong: [String: Any] = ["kind": "hiddenKong", "tiles": [27, 27, 27, 27], "called": 27]
+        let app = try launchTable(hand: [0, 1, 5, 7, 9, 11, 13, 15, 19, 27, 27, 27, 27, 32],
+            wildcard: 32, choices: [["meld": ["_0": kong]]])
+        XCTAssertEqual(app.buttons["暗杠"].value as? String, "东")
+        app.buttons["过"].tap()
+        XCTAssertFalse(app.buttons["暗杠"].exists)
+        XCTAssertEqual(app.buttons["可杠"].value as? String, "暗杠东")
+        app.buttons["可杠"].tap()
+        XCTAssertFalse(app.buttons["可杠"].exists)
+        XCTAssertTrue(app.buttons["tile.10"].exists)
+        XCTAssertFalse(app.buttons["tile.11"].exists)
+    }
+
+    func testPongBreakingReadyNeedsConfirmation() throws {
+        let app = try launchTable(hand: [0, 0, 8, 8, 9, 9, 17, 17, 18, 18, 27, 31, 32],
+            wildcard: 32, responding: true)
+        app.buttons["碰"].tap()
+        XCTAssertTrue(app.buttons["确认碰九条"].exists)
+        app.buttons["取消"].tap()
+        app.buttons["碰"].tap()
+        app.buttons["确认碰九条"].tap()
+        XCTAssertFalse(app.buttons["tile.11"].exists)
+    }
+
+    func testWinProtectionAndSubstitutionResult() throws {
+        let app = try launchTable(hand: [0, 1, 2, 9, 10, 11, 18, 19, 20, 27, 27, 27, 32, 7],
+            wildcard: 32, choices: [["win": [String: Any]()]])
+        let buttons = app.buttons
+        buttons["过"].tap()
+        XCTAssertTrue(buttons["确认过"].exists)
+        buttons["取消"].tap()
+        buttons["tile.12"].tap()
+        XCTAssertEqual(buttons["wait.confirm"].label, "弃胡打癞子")
+        buttons["wait.cancel"].tap()
+        buttons["胡"].tap()
+        let result = app.images["result"].value as? String
+        XCTAssertTrue(result?.contains("癞子（发）代替 八万") == true)
+        XCTAssertTrue(result?.contains("1 花 + 0 杠）= 200") == true)
+        let snapshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        snapshot.name = "Win and payments"
+        snapshot.lifetime = .keepAlways
+        add(snapshot)
+    }
+
+    func testKongCannotSilentlyReplaceWin() throws {
+        let kong: [String: Any] = ["kind": "hiddenKong", "tiles": [27, 27, 27, 27], "called": 27]
+        let app = try launchTable(hand: [0, 1, 2, 9, 10, 11, 18, 19, 20, 27, 27, 27, 27, 32],
+            wildcard: 32, choices: [["win": [String: Any]()], ["meld": ["_0": kong]]])
+        app.buttons["暗杠"].tap()
+        XCTAssertTrue(app.buttons["确认暗杠东"].exists)
+        app.buttons["取消"].tap()
+        app.buttons["胡"].tap()
+        XCTAssertTrue(app.images["result"].exists)
     }
 
     func testSingleReleaseAndCancel() throws {

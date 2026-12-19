@@ -4,6 +4,7 @@ private final class HandButton: UIButton {
     static let markerFrame = CGRect(x: 23, y: 111, width: 39, height: 31)
     let face = UIImageView()
     var waits: [TileWait] = []
+    var needsConfirmation = false
 
     var touchArea: CGRect {
         waits.isEmpty ? bounds : bounds.union(Self.markerFrame)
@@ -27,6 +28,8 @@ final class GameController: UIViewController {
     private var timer: Timer?
     private var selected: HandButton?
     private var preview: UIView?
+    private weak var manualKongButton: UIButton?
+    var stripExpanded = false
 
     override var prefersStatusBarHidden: Bool { true }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
@@ -98,6 +101,7 @@ final class GameController: UIViewController {
         let menu = StartView(frame: board.bounds, selected: game?.mode ?? .standard,
             level: game?.nextDifficulty ?? .intermediate)
         board.addSubview(menu)
+        rulesButton(x: 1052, y: 69) { [weak self] in self?.showRules(menu.mode) }
         let start = CGRect(x: 445, y: 713, width: 390, height: 90)
         makeButton("开始游戏", rect: start, image: commandImage("开始游戏", size: start.size, primary: true)) {
             [weak self] in
@@ -166,6 +170,7 @@ final class GameController: UIViewController {
         } else if game.needsInput && !game.choices.isEmpty {
             showChoices()
         }
+        if !paused && !game.manualKongs.isEmpty { manualKongButton = showManualKongs() }
         save()
         schedule()
     }
@@ -189,17 +194,28 @@ final class GameController: UIViewController {
         let player = game.players[0]
         let canPlay = game.turn == 0 && game.phase == .discard && !paused
         let options = canPlay ? game.readyDiscards : [:]
+        let best = options.filter { $0.key != game.wildcard }.values.map(\.total).max()
+        let dense = player.hand.filter { options[$0] != nil }.count > 6
+        if canPlay { stripExpanded = false }
         if !paused && !canPlay {
             let waits = game.winningTiles()
+            if !waits.isUniversal { stripExpanded = false }
             if !waits.isEmpty { board.addSubview(waitStrip(waits)) }
         }
-        for (index, tile) in player.hand.enumerated() {
-            let gap = game.turn == 0 && game.hasDrawn && index == player.hand.count - 1
-            let x = board.handStart + CGFloat(index) * 85 + (gap ? 10 : 0)
+        // Sort only the presentation. The last physical index identifies a draw in the engine.
+        let drawn = game.turn == 0 && game.hasDrawn ? player.hand.indices.last : nil
+        let wilds = player.hand.indices.filter { player.hand[$0] == game.wildcard }
+        let others = player.hand.indices.filter { player.hand[$0] != game.wildcard }
+        let order = (drawn == wilds.last ? Array(wilds.reversed()) : wilds) + others
+        for (position, index) in order.enumerated() {
+            let tile = player.hand[index]
+            let gap = drawn != nil && (drawn == wilds.last ? position > 0 : index == drawn)
+            let x = board.handStart + CGFloat(position) * 85 + (gap ? 10 : 0)
             let frame = CGRect(x: x, y: 743, width: 85, height: 117)
             let button = HandButton(type: .custom)
             button.frame = frame
             button.tag = index
+            button.needsConfirmation = tile == game.wildcard || game.choices.contains(.win) || options[tile] != nil
             button.accessibilityLabel = Tiles.name(tile)
             button.accessibilityIdentifier = "tile.\(index)"
             button.face.image = art.piece(tile, standing: true)
@@ -214,7 +230,10 @@ final class GameController: UIViewController {
             if let waits = options[tile] {
                 button.waits = waits
                 button.accessibilityValue = waitDescription(waits)
-                let tag = UIImageView(image: art.readyTag)
+                let isBest = waits.total == best
+                let secondary = dense ? art.compactWaitTag : art.otherWaitTag
+                let tag = UIImageView(image: tile == game.wildcard ? art.wildWaitTag : (isBest ? art.readyTag : secondary))
+                button.accessibilityHint = tile == game.wildcard ? "打出癞子后听牌" : (isBest ? "听牌剩余张数最多" : "听牌")
                 tag.frame = HandButton.markerFrame
                 button.face.addSubview(tag)
             }
@@ -229,7 +248,7 @@ final class GameController: UIViewController {
 
     @objc private func pressed(_ button: HandButton) {
         select(button)
-        if !button.waits.isEmpty { sounds.play(.select) }
+        if button.needsConfirmation { sounds.play(.select) }
     }
 
     @objc private func cancelPress() { select(nil) }
@@ -244,7 +263,7 @@ final class GameController: UIViewController {
                 return
             }
         }
-        if button.waits.isEmpty {
+        if !button.needsConfirmation {
             discard(button)
         } else if selected !== button {
             select(button)
@@ -255,6 +274,7 @@ final class GameController: UIViewController {
         guard selected !== button else { return }
         preview?.removeFromSuperview()
         preview = nil
+        manualKongButton?.isHidden = false
         let previous = selected
         previous?.accessibilityTraits.remove(.selected)
         button?.accessibilityTraits.insert(.selected)
@@ -264,13 +284,23 @@ final class GameController: UIViewController {
             button?.face.transform = CGAffineTransform(translationX: 0, y: -27)
         }
         selected = button
-        guard let button, !button.waits.isEmpty else { return }
-        let panel = waitPreview(discard: game.players[0].hand[button.tag], waits: button.waits) {
+        guard let button, button.needsConfirmation else { return }
+        previewWaits(button, expanded: false)
+    }
+
+    private func previewWaits(_ button: HandButton, expanded: Bool) {
+        preview?.removeFromSuperview()
+        let panel = waitPreview(discard: game.players[0].hand[button.tag], waits: button.waits,
+            expanded: expanded, toggle: { [weak self, weak button] in
+                guard let self, let button else { return }
+                self.previewWaits(button, expanded: !expanded)
+            }) {
             [weak self, weak button] confirm in
             guard let self, let button, self.selected === button else { return }
             if confirm { self.discard(button) } else { self.select(nil) }
         }
         board.addSubview(panel)
+        if let manualKongButton { manualKongButton.isHidden = panel.frame.intersects(manualKongButton.frame) }
         preview = panel
     }
 
@@ -285,7 +315,8 @@ final class GameController: UIViewController {
         switch event {
         case .drew(let seat):
             sounds.play(.draw)
-            guard seat == 0, motion, let button = board.subviews.last as? HandButton else { return }
+            guard seat == 0, motion, let button = board.subviews.compactMap({ $0 as? HandButton })
+                .first(where: { $0.tag == game.players[0].hand.count - 1 }) else { return }
             button.face.transform = CGAffineTransform(translationX: 0, y: -26)
             UIView.animate(withDuration: 0.22, delay: 0, options: .allowUserInteraction) {
                 button.face.transform = .identity

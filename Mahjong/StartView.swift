@@ -65,7 +65,7 @@ final class StartView: UIView {
             let button = UIButton(type: .custom)
             button.frame = CGRect(x: 166 + index * 496, y: 200, width: 452, height: 368)
             button.accessibilityLabel = option.name
-            let detail = option == .standard ? "四组一对、七对、十三幺" : "不吃牌，碰和明杠不能用癞子"
+            let detail = option == .standard ? "四组一对、七对、十三幺" : "不吃牌，癞子只用于胡牌"
             button.accessibilityHint = detail
             button.isExclusiveTouch = true
             button.addAction(UIAction { [weak self] _ in
@@ -112,8 +112,8 @@ final class StartView: UIView {
             ctx.translateBy(x: 640 + sx * 252, y: 118)
             ctx.scaleBy(x: sx, y: 1)
             ctx.setFillColor(gold.cgColor)
-            ctx.fill(CGRect(x: 18, y: -1, width: 180, height: 2))
-            ctx.fill(CGRect(x: 22, y: 5, width: 122, height: 1))
+            ctx.fill(CGRect(x: 18, y: -1, width: 136, height: 2))
+            ctx.fill(CGRect(x: 22, y: 5, width: 96, height: 1))
             ctx.rotate(by: .pi / 4)
             ctx.fill(CGRect(x: -7, y: -7, width: 14, height: 14))
             ctx.restoreGState()

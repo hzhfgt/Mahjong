@@ -248,10 +248,7 @@ final class Opponent {
                 var kong = plan(candidate.hand)
                 evaluate(&kong)
                 // A replacement draw and a higher payout compensate for some lost outs.
-                let spendsWild = meld.kind == .addedKong ? meld.called == wildcard :
-                    meld.tiles.filter { $0 == wildcard }.count > (meld.called == wildcard ? 1 : 0)
-                let flexibility = level == .expert && spendsWild ? 16.0 : 0.0
-                score = kong.score + (style == .aggressive ? 32 : 22) - flexibility
+                score = kong.score + (style == .aggressive ? 32 : 22)
             } else {
                 let after = bestPlan(candidate.hand, forecast: false)
                 let cost = style == .aggressive ? 5.0 : style == .cautious ? 17.0 : 11.0

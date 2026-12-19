@@ -196,22 +196,111 @@ final class GameTests: XCTestCase {
         XCTAssertTrue(player.claims(for: 27, canChow: true, last: true, wildcard: 33).isEmpty)
     }
 
-    func testWildcardDrawKongsKeepPhysicalTiles() throws {
-        var player = Player(score: 0, hand: [27, 27, 33, 0, 1, 2, 9, 10, 11, 18, 19, 20, 31])
+    func testOnlyNaturalDrawKongs() {
         let pong = Meld(kind: .pong, tiles: [27, 27, 27], called: 27)
-        XCTAssertTrue(player.claims(for: 27, canChow: false, last: false, wildcard: 33).contains(.meld(pong)))
-        player.expose(pong)
-        let added = Meld(kind: .addedKong, tiles: [27, 27, 27, 33], called: 33, represented: [27, 27, 27, 27])
-        XCTAssertTrue(player.drawOptions(last: false, wildcard: 33).contains(.meld(added)))
-        player.expose(added)
-        XCTAssertEqual(player.melds, [added])
-        XCTAssertEqual(player.hand, [0, 1, 2, 9, 10, 11, 18, 19, 20, 31])
-        XCTAssertTrue(player.canWin(adding: 31, wildcard: 33))
-        let restored = try JSONDecoder().decode(Player.self, from: JSONEncoder().encode(player))
-        XCTAssertEqual(restored.melds, player.melds)
-        let triple = Player(score: 0, hand: [1, 1, 1, 33])
-        XCTAssertTrue(triple.drawOptions(last: false, wildcard: 33).contains(.meld(
-            Meld(kind: .hiddenKong, tiles: [1, 1, 1, 33], called: 1, represented: [1, 1, 1, 1]))))
+        for n in 1...3 {
+            var player = Player(score: 0, hand: [1, 1, 1, 2, 2, 3] + Array(repeating: 33, count: n), melds: [pong])
+            XCTAssertTrue(player.drawOptions(last: false, wildcard: 33).isEmpty)
+            player.hand += [1, 27]
+            XCTAssertEqual(player.drawOptions(last: false, wildcard: 33).filter { $0 != .win }, [
+                .meld(Meld(kind: .hiddenKong, tiles: [1, 1, 1, 1], called: 1)),
+                .meld(Meld(kind: .addedKong, tiles: [27, 27, 27, 27], called: 27)),
+            ])
+        }
+    }
+
+    func testKongPassAndImplicitPassPersistButCanBeReopened() throws {
+        for explicit in [true, false] {
+            var game = Game()
+            game.players[0] = Player(score: 0, hand: [1, 1, 1, 1, 2, 2, 2, 27, 29, 31],
+                melds: [Meld(kind: .pong, tiles: [27, 27, 27], called: 27)])
+            game.wall = [7, 2, 3, 4, 5]
+            _ = game.draw(for: 0)
+            let old = game.choices
+            XCTAssertEqual(old.map(\.label), ["暗杠", "补杠"])
+            if explicit { _ = game.choose(nil) }
+            _ = game.discard(10)
+            XCTAssertTrue(game.manualKongs.isEmpty)
+            game = try Game(restoring: JSONEncoder().encode(game))
+            _ = game.draw(for: 0)
+            XCTAssertEqual(game.choices, [.meld(Meld(kind: .hiddenKong, tiles: [2, 2, 2, 2], called: 2))])
+            XCTAssertEqual(game.manualKongs, old)
+            game = try Game(restoring: JSONEncoder().encode(game))
+            XCTAssertEqual(game.manualKongs, old)
+            _ = game.choose(old[1])
+            XCTAssertEqual(game.players[0].melds.first?.kind, .addedKong)
+            XCTAssertEqual(game.manualKongs, [old[0]])
+            _ = game.discard(0)
+            _ = game.draw(for: 0)
+            XCTAssertEqual(game.manualKongs, [.meld(Meld(kind: .hiddenKong, tiles: [2, 2, 2, 2], called: 2))])
+        }
+    }
+
+    func testPongWithWildcardOnlyPromptsOnNaturalFourth() {
+        var game = Game()
+        game.wildcard = 33
+        game.players[0] = Player(score: 0, hand: [0, 1, 5, 7, 9, 11, 13, 15, 19, 33],
+            melds: [Meld(kind: .pong, tiles: [27, 27, 27], called: 27)])
+        game.wall = [20, 22, 27, 30, 31]
+        for _ in 0..<2 {
+            _ = game.draw(for: 0)
+            XCTAssertTrue(game.choices.isEmpty)
+            _ = game.discard(10)
+        }
+        _ = game.draw(for: 0)
+        XCTAssertEqual(game.choices.map(\.label), ["补杠"])
+        _ = game.choose(game.choices.first)
+        XCTAssertTrue(game.players[0].hand.contains(33))
+        XCTAssertEqual(game.players[0].melds.first?.tiles, [27, 27, 27, 27])
+    }
+
+    func testKongPaymentsAndVisibleCounts() {
+        var game = Game()
+        game.wildcard = 33
+        let kong = Meld(kind: .hiddenKong, tiles: [27, 27, 27, 27], called: 27)
+        game.players[0] = Player(score: 0, hand: [0, 1, 2, 9, 10, 11, 18, 19, 20, 31, 33],
+            melds: [kong], flowers: [34])
+        game.players[1].hand = []
+        XCTAssertEqual(game.unseenCounts(for: 1)[27], 0)
+        let layout = WinningLayout(player: game.players[0], wildcard: 33)
+        XCTAssertEqual(layout.groups.map(\.count), [4, 3, 3, 3, 2])
+        XCTAssertEqual(layout.groups.last?.map(\.face), [31, 31])
+        game.choices = [.win]
+        _ = game.choose(.win)
+        XCTAssertEqual(game.result?.changes, [900, -300, -300, -300])
+    }
+
+    func testExhaustedWaitAndSevenPairsPongWarning() {
+        var game = Game()
+        game.wildcard = 33
+        game.players[0].hand = [0, 1, 2, 9, 10, 11, 18, 19, 20, 27, 27, 27, 31, 30]
+        game.players[1].melds = [Meld(kind: .pong, tiles: [31, 31, 31], called: 31)]
+        game.players[2].river = [33, 33, 33].map { Discard(tile: $0) }
+        XCTAssertNil(game.readyDiscards[30])
+        game.players[0].hand = [0, 0, 8, 8, 9, 9, 17, 17, 18, 18, 27, 31, 33]
+        game.players[1] = Player(score: 0, hand: [0])
+        game.players[2] = Player(score: 0)
+        game.players[3] = Player(score: 0)
+        game.turn = 1
+        _ = game.discard(0)
+        let pong = Choice.meld(Meld(kind: .pong, tiles: [0, 0, 0], called: 0))
+        XCTAssertTrue(game.breaksReady(pong))
+        XCTAssertEqual(game.phase, .response)
+    }
+
+    func testWinningGroupsUsePhysicalWildcards() {
+        let samples = [
+            ("四组一对", [7, 8, 33, 12, 12, 12, 23, 24, 25, 30, 30, 30, 32, 32]),
+            ("七对", [0, 0, 0, 0, 6, 6, 9, 9, 12, 12, 27, 29, 33, 33]),
+            ("十三幺", [0, 8, 9, 17, 18, 26, 27, 28, 29, 30, 31, 31, 33, 33]),
+        ]
+        for (name, hand) in samples {
+            let layout = WinningLayout(player: Player(score: 0, hand: hand), wildcard: 33)
+            XCTAssertEqual(layout.name, name)
+            XCTAssertEqual(layout.groups.flatMap { $0.map(\.tile) }.sorted(), hand.sorted())
+            let faces = layout.groups.flatMap { $0.map(\.face) }
+            XCTAssertTrue(Player(score: 0, hand: faces).canWin())
+        }
     }
 
     func testDiscardedWildcardAndVisibleCounts() {
@@ -237,6 +326,9 @@ final class GameTests: XCTestCase {
     func testRestoringPingdingRechecksPendingClaims() throws {
         var game = Game()
         game.wildcard = 33
+        game.players[0].hand = [1, 1, 1, 33]
+        game.choices = [.meld(Meld(kind: .hiddenKong, tiles: [1, 1, 1, 33], called: 1, represented: [1, 1, 1, 1]))]
+        XCTAssertTrue(try Game(restoring: JSONEncoder().encode(game)).choices.isEmpty)
         game.turn = 3
         game.phase = .response
         game.players[3].river = [Discard(tile: 2)]
@@ -292,13 +384,16 @@ final class GameTests: XCTestCase {
             if let wildcard = game.wildcard {
                 for meld in game.players.flatMap(\.melds) {
                     XCTAssertNotEqual(meld.kind, .chow)
-                    if meld.kind == .pong || meld.kind == .openKong {
-                        XCTAssertFalse(meld.tiles.contains(wildcard))
-                    }
+                    XCTAssertFalse(meld.tiles.contains(wildcard))
                 }
             }
             if let winner = game.result?.winner {
-                XCTAssertTrue(game.players[winner].canWin(wildcard: game.wildcard))
+                let player = game.players[winner]
+                XCTAssertTrue(player.canWin(wildcard: game.wildcard))
+                let groups = WinningLayout(player: player, wildcard: game.wildcard).groups
+                XCTAssertEqual(groups.flatMap { $0.map(\.tile) }.sorted(),
+                    (player.hand + player.melds.flatMap(\.tiles)).sorted())
+                XCTAssertNotEqual(WinningLayout(player: player, wildcard: game.wildcard).name, "胡牌")
             }
             XCTAssertEqual(game.result?.changes.reduce(0, +), 0)
             game.pendingDifficulty = Difficulty.allCases[hand % Difficulty.allCases.count]

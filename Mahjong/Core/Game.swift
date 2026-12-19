@@ -32,6 +32,11 @@ struct TileWait: Equatable {
     let remaining: Int
 }
 
+extension Array where Element == TileWait {
+    var total: Int { reduce(0) { $0 + $1.remaining } }
+    var isUniversal: Bool { count == 34 }
+}
+
 struct Player: Codable {
     static let names = ["小白", "怪叔叔", "阿梅", "阿花"]
     var score: Int
@@ -39,6 +44,8 @@ struct Player: Codable {
     var melds = [Meld]()
     var river = [Discard]()
     var flowers = [Tile]()
+    var kongCount: Int { melds.filter(\.isKong).count }
+    var payment: Int { 100 * (1 + flowers.count + kongCount) }
 
     func canWin(adding tile: Tile? = nil, wildcard: Tile? = nil) -> Bool {
         let cards = hand + (tile.map { [$0] } ?? [])
@@ -50,15 +57,20 @@ struct Player: Codable {
         var options: [Choice] = canWin(adding: tile, wildcard: wildcard) ? [.win] : []
         // A discarded wildcard can complete a win, but never an exposed meld.
         guard !last, tile != wildcard else { return options }
-        let available = HandEvaluator.counts(hand + [tile])
-        for kind in [Meld.Kind.openKong, .pong] {
-            let faces = Array(repeating: tile, count: kind == .openKong ? 4 : 3)
-            options += meldChoices(kind, faces, available, nil, claiming: tile)
+        let available = HandEvaluator.counts(hand)
+        if available[tile] >= 3 {
+            options.append(.meld(Meld(kind: .openKong, tiles: Array(repeating: tile, count: 4), called: tile)))
+        }
+        if available[tile] >= 2 {
+            options.append(.meld(Meld(kind: .pong, tiles: Array(repeating: tile, count: 3), called: tile)))
         }
         if wildcard == nil && canChow && tile < 27 {
             let suit = tile / 9 * 9
             for start in max(suit, tile - 2)...min(suit + 6, tile) {
-                options += meldChoices(.chow, Array(start...start + 2), available, nil, claiming: tile)
+                let run = Array(start...start + 2)
+                if run.allSatisfy({ $0 == tile || available[$0] > 0 }) {
+                    options.append(.meld(Meld(kind: .chow, tiles: run, called: tile)))
+                }
             }
         }
         return options
@@ -67,51 +79,15 @@ struct Player: Codable {
     func drawOptions(last: Bool, wildcard: Tile? = nil) -> [Choice] {
         var options: [Choice] = canWin(wildcard: wildcard) ? [.win] : []
         guard !last else { return options }
-        let available = HandEvaluator.counts(hand)
-        for tile in Set(hand).sorted() {
-            options += meldChoices(.hiddenKong, Array(repeating: tile, count: 4), available, wildcard)
-            for pong in melds where pong.kind == .pong && (pong.faces[0] == tile || tile == wildcard) {
-                let faces = pong.faces + [pong.faces[0]]
-                let tiles = pong.tiles + [tile]
-                options.append(.meld(Meld(kind: .addedKong, tiles: tiles, called: tile,
-                    represented: faces == tiles ? nil : faces)))
+        let counts = HandEvaluator.counts(hand)
+        for tile in counts.indices where counts[tile] > 0 && tile != wildcard {
+            let four = Array(repeating: tile, count: 4)
+            if counts[tile] == 4 {
+                options.append(.meld(Meld(kind: .hiddenKong, tiles: four, called: tile)))
+            } else if melds.contains(where: { $0.kind == .pong && $0.tiles == [tile, tile, tile] }) {
+                options.append(.meld(Meld(kind: .addedKong, tiles: four, called: tile)))
             }
         }
-        return options
-    }
-
-    private func meldChoices(
-        _ kind: Meld.Kind, _ faces: [Tile], _ counts: [Int], _ wildcard: Tile?, claiming discard: Tile? = nil
-    ) -> [Choice] {
-        var options: [Choice] = []
-        var available = counts
-        var tiles: [Tile] = []
-        func fill() {
-            let i = tiles.count
-            if i == faces.count {
-                if let discard, !tiles.contains(discard) { return }
-                options.append(.meld(Meld(kind: kind, tiles: tiles, called: discard ?? faces[0],
-                    represented: tiles == faces ? nil : faces)))
-                return
-            }
-            let face = faces[i]
-            // For repeated faces, use naturals before wildcards to avoid permutations.
-            if available[face] > 0 && (i == 0 || face != faces[i - 1] || tiles[i - 1] == face) {
-                tiles.append(face)
-                available[face] -= 1
-                fill()
-                available[face] += 1
-                tiles.removeLast()
-            }
-            if let wildcard, wildcard != face, available[wildcard] > 0 {
-                tiles.append(wildcard)
-                available[wildcard] -= 1
-                fill()
-                available[wildcard] += 1
-                tiles.removeLast()
-            }
-        }
-        fill()
         return options
     }
 
@@ -197,6 +173,12 @@ struct Game: Codable {
     var phase: Phase = .discard
     var hasDrawn = false
     var choices: [Choice] = []
+    // Human draw kongs dismissed without changing the underlying four tiles.
+    private var deferredKongs: [Choice]?
+    var manualKongs: [Choice] {
+        guard phase == .discard, turn == 0, hasDrawn, !wall.isEmpty else { return [] }
+        return deferredKongs ?? []
+    }
     var botBid: Bid?
     var result: Result?
 
@@ -229,6 +211,11 @@ struct Game: Codable {
         // Older saves can contain pending chows or wildcard bids for either side.
         if mode == .pingdingLaizi, phase == .response, let tile = players[turn].river.last?.tile {
             collectClaims(for: tile)
+        } else if phase == .discard && hasDrawn {
+            // Filter rather than regenerating prompts: a saved pass must stay a pass.
+            let legal = players[turn].drawOptions(last: wall.isEmpty, wildcard: wildcard)
+            choices.removeAll { !legal.contains($0) }
+            if turn == 0 { reconcileKongs(legal) }
         }
     }
 
@@ -256,11 +243,21 @@ struct Game: Codable {
 
         let unseen = unseenCounts(for: 0)
         let own = HandEvaluator.counts(player.hand + player.melds.flatMap(\.tiles))
-        return unseen.indices.compactMap { tile in
+        let waits: [TileWait] = unseen.indices.compactMap { tile in
             let copies = tile == wildcard ? 3 : 4
             guard own[tile] < copies, player.canWin(adding: tile, wildcard: wildcard) else { return nil }
             return TileWait(tile: tile, remaining: unseen[tile])
         }
+        return waits.total > 0 ? waits : []
+    }
+
+    func breaksReady(_ choice: Choice) -> Bool {
+        guard phase == .response, case .meld(let meld) = choice, !meld.isKong,
+              choices.contains(choice), !winningTiles().isEmpty else { return false }
+        // A pong or chow is followed by a discard, not a draw. Never inspect the wall.
+        var after = self
+        _ = after.choose(choice)
+        return after.readyDiscards.isEmpty
     }
 
     // Moving a tile from hand to river, or from river to meld, never reveals a second copy.
@@ -270,8 +267,8 @@ struct Game: Codable {
         for tile in players[seat].hand { counts[tile] -= 1 }
         for (index, player) in players.enumerated() {
             for meld in player.melds {
-                if index != seat && meld.kind == .hiddenKong && wildcard != nil {
-                    // The two face-down tiles might be substitutions.
+                if index != seat && meld.kind == .hiddenKong && meld.represented != nil {
+                    // Only legacy substituted kongs can conceal different tiles.
                     counts[meld.tiles[1]] -= 1
                     counts[meld.tiles[3]] -= 1
                 } else {
@@ -315,13 +312,34 @@ struct Game: Codable {
         if players[seat].hand.count == before { return finish(winner: nil, from: nil) }
         hasDrawn = true
         choices = players[seat].drawOptions(last: wall.isEmpty, wildcard: wildcard)
+        if seat == 0 { reconcileKongs(choices) }
         return .drew(seat)
+    }
+
+    private mutating func reconcileKongs(_ legal: [Choice]) {
+        guard var deferred = deferredKongs else { return }
+        deferred.removeAll { $0 == .win || !legal.contains($0) }
+        deferredKongs = deferred
+        choices.removeAll { deferred.contains($0) }
+    }
+
+    private mutating func deferKongs() {
+        guard turn == 0, phase == .discard, hasDrawn else { return }
+        let pending = choices.filter { $0 != .win }
+        if !pending.isEmpty { deferredKongs = manualKongs + pending }
     }
 
     mutating func discard(_ index: Int) -> Event {
         precondition(phase == .discard)
+        deferKongs()
         let fromDraw = hasDrawn && index == players[turn].hand.count - 1
         let tile = players[turn].hand.remove(at: index)
+        if turn == 0 {
+            deferredKongs?.removeAll {
+                if case .meld(let meld) = $0 { return meld.called == tile }
+                return false
+            }
+        }
         players[turn].hand.sort()
         players[turn].river.append(Discard(tile: tile, fromDraw: fromDraw))
         hasDrawn = false
@@ -350,7 +368,9 @@ struct Game: Codable {
     }
 
     mutating func choose(_ choice: Choice?) -> Event? {
-        guard needsInput, choice == nil || choices.contains(choice!) else { return nil }
+        guard needsInput else { return nil }
+        if let choice, !choices.contains(choice) && !manualKongs.contains(choice) { return nil }
+        if choice == nil { deferKongs() }
         choices = []
         if let choice { return apply(Bid(seat: 0, choice: choice)) }
         return phase == .response ? advance() : nil
@@ -402,7 +422,7 @@ struct Game: Codable {
                 players[winner].hand.append(tile)
             }
             let player = players[winner]
-            let base = 100 * (1 + player.flowers.count + player.melds.filter(\.isKong).count)
+            let base = player.payment
             for seat in players.indices where seat != winner && (from == nil || from == seat) {
                 changes[seat] -= base
                 changes[winner] += base

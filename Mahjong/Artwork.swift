@@ -106,11 +106,20 @@ final class Artwork {
         return UIImage(cgImage: bitmap.makeImage()!)
     }()
 
-    lazy var readyTag = render(CGSize(width: 39, height: 31)) { _ in
-        let box = CGRect(x: 0, y: 0, width: 39, height: 31)
-        rounded(box, 6, color: UIColor(rgb: 0x754214))
-        gradient(box.insetBy(dx: 1, dy: 1), colors: [0xffedac, 0xffbd36], radius: 5)
-        text("听", CGPoint(x: 19.5, y: 15), size: 22, color: UIColor(rgb: 0x643002), bold: true)
+    lazy var readyTag = waitTag([0xffedac, 0xffbd36], ink: 0x643002)
+    lazy var otherWaitTag = waitTag([0x347c77, 0x185552], ink: 0xc7e9dc)
+    lazy var wildWaitTag = waitTag([0xd7482e, 0x9a1d14], ink: 0xfff3ca)
+    lazy var compactWaitTag = render(CGSize(width: 39, height: 31)) { _ in
+        rounded(CGRect(x: 4, y: 11, width: 31, height: 8), 4, color: UIColor(rgb: 0x72c9bb))
+    }
+
+    private func waitTag(_ colors: [Int], ink: Int) -> UIImage {
+        render(CGSize(width: 39, height: 31)) { _ in
+            let box = CGRect(x: 0, y: 0, width: 39, height: 31)
+            rounded(box, 6, color: UIColor(rgb: 0x122c2d))
+            gradient(box.insetBy(dx: 1, dy: 1), colors: colors, radius: 5)
+            text("听", CGPoint(x: 19.5, y: 15), size: 22, color: UIColor(rgb: ink), bold: true)
+        }
     }
 
     lazy var wildTag = render(CGSize(width: 34, height: 32), scale: 3) { _ in
